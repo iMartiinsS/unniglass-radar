@@ -51,6 +51,32 @@ def separar_endereco(endereco: str | None) -> tuple[str, str]:
     return normalizar(endereco.split(",")[0]), ""
 
 
+_TIPOS_VIA = {"rua", "r", "avenida", "av", "alameda", "al", "praca", "pc", "pca", "travessa", "tv",
+              "largo", "lgo", "estrada", "est", "viela", "dr", "doutor", "prof", "professor",
+              "de", "da", "do", "das", "dos"}
+
+
+def nome_contido(a: str | None, b: str | None) -> bool:
+    """Todas as palavras de um nome aparecem no outro ("Mosaico" x "Mosaico Vila Mariana")."""
+    ta = {p for p in normalizar(a).split() if p not in _PALAVRAS_VAZIAS}
+    tb = {p for p in normalizar(b).split() if p not in _PALAVRAS_VAZIAS}
+    return bool(ta and tb) and (ta <= tb or tb <= ta)
+
+
+def chave_rua(endereco: str | None) -> str:
+    """'Av. Ibirapuera, 364' e 'Avenida Ibirapuera' -> 'ibirapuera' (sem tipo de via e sem número)."""
+    rua, _ = separar_endereco(re.sub(r"\([^)]*\)?", " ", endereco or ""))
+    return " ".join(t for t in re.split(r"[\s.]+", rua) if t and t not in _TIPOS_VIA)
+
+
+def partes_bairro(bairro: str | None) -> set[str]:
+    """'Vila Mariana (metrô Ana Rosa)' / 'Paraíso / Ibirapuera' -> {'vila mariana', 'paraiso', 'ibirapuera'}."""
+    if not bairro:
+        return set()
+    sem_paren = re.sub(r"\([^)]*\)", " ", bairro)
+    return {normalizar(x) for x in re.split(r"[/,;]| - ", sem_paren) if normalizar(x)}
+
+
 def distancia_m(lat1, lng1, lat2, lng2) -> float:
     if None in (lat1, lng1, lat2, lng2):
         return float("inf")

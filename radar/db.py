@@ -216,3 +216,22 @@ def registrar_campo(con, predio_id: int, status: str | None = None, obs: str | N
          fase_campo or p["fase_campo"], alerta if alerta is not None else p["alerta"], t, predio_id))
     con.execute("INSERT INTO historico_campo (predio_id, status, fase_campo, obs, quem, em) "
                 "VALUES (?,?,?,?,?,?)", (predio_id, status, fase_campo, obs or alerta, quem, t))
+
+
+def juntar(con, manter: int, absorver: int) -> None:
+    """Junta dois registros do mesmo prédio: as fontes e o histórico de campo do segundo passam
+    para o primeiro. O status de campo mais recente vence; nada da equipe se perde."""
+    a = con.execute("SELECT * FROM predios WHERE id=?", (manter,)).fetchone()
+    b = con.execute("SELECT * FROM predios WHERE id=?", (absorver,)).fetchone()
+    if not a or not b or manter == absorver:
+        raise ValueError("ids inválidos")
+    con.execute("UPDATE fontes SET predio_id=? WHERE predio_id=?", (manter, absorver))
+    con.execute("UPDATE historico_campo SET predio_id=? WHERE predio_id=?", (manter, absorver))
+    if (b["campo_atualizado_em"] or "") > (a["campo_atualizado_em"] or ""):
+        con.execute("UPDATE predios SET status_campo=?, fase_campo=?, obs_campo=?, alerta=COALESCE(alerta, ?), "
+                    "campo_atualizado_em=? WHERE id=?",
+                    (b["status_campo"], b["fase_campo"], b["obs_campo"], b["alerta"], b["campo_atualizado_em"], manter))
+    for k in ("lat", "lng", "endereco", "sql_lote"):
+        if a[k] in (None, "") and b[k] not in (None, ""):
+            con.execute(f"UPDATE predios SET {k}=? WHERE id=?", (b[k], manter))
+    con.execute("DELETE FROM predios WHERE id=?", (absorver,))

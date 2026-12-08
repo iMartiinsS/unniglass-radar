@@ -7,7 +7,7 @@ from datetime import date
 
 from radar import confianca, prioridade
 from radar.db import agora
-from radar.util import distancia_m, normalizar, ponto_no_poligono, separar_endereco, similaridade_nome
+from radar.util import chave_rua, distancia_m, nome_contido, normalizar, partes_bairro, ponto_no_poligono, separar_endereco, similaridade_nome
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +39,16 @@ def _pontuar(f: dict, p: dict, fontes_p: list[dict]) -> float:
         return 5 + nome
     if d <= 250 and nome >= 0.85:
         return 4 + nome
-    if d == float("inf") and nome >= 0.9 and normalizar(f.get("bairro")) == normalizar(p.get("bairro")):
-        return 3
+    if d == float("inf"):
+        # Sem coordenada (planilha): mesma rua com nome parecido, ou nome igual no mesmo bairro.
+        # A planilha escreve "Paraíso / Ibirapuera" ou "Av." onde o portal escreve "Paraíso" e "Avenida".
+        rua_f_ = chave_rua(f.get("endereco"))
+        mesma_rua = bool(rua_f_) and any(rua_f_ == chave_rua(x.get("endereco")) for x in [p, *fontes_p])
+        if mesma_rua and (nome >= 0.6 or nome_contido(f.get("nome"), p.get("nome"))):
+            return 4 + nome
+        bairros_p = set().union(*(partes_bairro(x.get("bairro")) for x in [p, *fontes_p]))
+        if nome >= 0.85 and partes_bairro(f.get("bairro")) & bairros_p:
+            return 3 + nome
     return 0
 
 

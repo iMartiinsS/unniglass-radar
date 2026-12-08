@@ -117,6 +117,11 @@ def config_da_construtora(nome: str | None, so_aprovadas: bool = True) -> dict |
     return None
 
 
+def aprovadas() -> list[str]:
+    """Nomes das construtoras com domínio aprovado."""
+    return [n for n, c in config.CONSTRUTORAS.items() if c.get("aprovado")]
+
+
 def dominios(so_aprovadas: bool = False) -> set[str]:
     return {c["dominio"].removeprefix("www.") for c in config.CONSTRUTORAS.values()
             if c.get("aprovado") or not so_aprovadas}

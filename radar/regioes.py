@@ -90,11 +90,22 @@ def mais_proxima(centros_: dict[str, tuple[float, float]], lat: float | None, ln
     return min(centros_, key=lambda k: distancia_m(lat, lng, *centros_[k]))
 
 
+LONGE_M = 6000
+
+
 def atribuir_automaticas(con) -> int:
     """Bairro fora de todas as regiões: vai para a região mais próxima (centro dos prédios dela)
     e fica marcado regiao_auto=1 para revisão. Nenhum prédio fica "Sem região" se tiver coordenada."""
     c = centros(con)
     n = 0
+    # Portal que lista o prédio no bairro errado (MySide pôs a Rua Crasso, na Lapa, em "Vila Mariana"):
+    # a mais de LONGE_M do centro da própria região, ele também vai para a mais próxima.
+    from radar.util import distancia_m
+    longe = [r["id"] for r in con.execute("SELECT id, lat, lng, regiao FROM predios WHERE lat IS NOT NULL "
+                                          "AND regiao_auto = 0 AND regiao != ?", (SEM_REGIAO,))
+             if r["regiao"] in c and distancia_m(r["lat"], r["lng"], *c[r["regiao"]]) > LONGE_M]
+    for i in longe:
+        con.execute("UPDATE predios SET regiao_auto=1 WHERE id=?", (i,))
     for p in con.execute("SELECT id, lat, lng FROM predios WHERE regiao = ? OR regiao_auto = 1",
                          (SEM_REGIAO,)).fetchall():
         reg = mais_proxima(c, p["lat"], p["lng"])

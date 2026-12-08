@@ -302,3 +302,20 @@ def test_dois_opt_desfaz_cruzamento():
     ruim = [pts[0], pts[1], pts[2]]
     bom = rotas.dois_opt(a, ruim, a, 1.0)
     assert rotas.custo(a, bom, a, 1.0) <= rotas.custo(a, ruim, a, 1.0)
+
+
+def test_planilha_casa_sem_coordenada():
+    from radar.util import chave_rua, nome_contido, partes_bairro
+    assert chave_rua("Av. Ibirapuera, 364") == chave_rua("Avenida Ibirapuera")
+    assert chave_rua("Rua Embuaçu (nº 425 ou 347, anúncios divergem)") == chave_rua("Rua Embuaçu, 347")
+    assert nome_contido("Edifício Mosaico", "Mosaico Vila Mariana")
+    assert "paraiso" in partes_bairro("Paraíso / Ibirapuera")
+    assert partes_bairro("Vila Mariana (metrô Ana Rosa)") == {"vila mariana"}
+
+
+def test_planilha_perfil_e_casas():
+    from radar.planilha import _perfil
+    assert _perfil("Casas de 134 a 311 m²", "", [134, 311]).padrao == "Baixo"
+    assert _perfil("301 m² (3 e 4 suítes)", "", [301]).padrao == "Alto"
+    assert _perfil("52 a 71 m²", "", [52, 71]).padrao == "Baixo"
+    assert _perfil("80 a 108 m²", "", [80, 108]).padrao == "Bom"

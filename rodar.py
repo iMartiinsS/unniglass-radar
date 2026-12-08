@@ -163,9 +163,20 @@ def cmd_planilha(a) -> None:
         if status or fase_campo or acao["obs"]:
             db.registrar_campo(con, pid, status, acao["obs"], fase_campo, quem="planilha")
     casamento.consolidar(con)
+    from radar.fontes import nominatim
+    if nominatim.geocodificar_sem_coordenada(con):
+        casamento.consolidar(con)
     con.commit()
     print(f"{len(pend)} linhas importadas")
     imprimir_resumo(con)
+
+
+def cmd_juntar(a) -> None:
+    con = db.conectar()
+    db.juntar(con, a.manter, a.absorver)
+    casamento.consolidar(con, ids=[a.manter])
+    con.commit()
+    print(f"prédio {a.absorver} juntado ao {a.manter}")
 
 
 def cmd_campo(a) -> None:
@@ -260,6 +271,10 @@ def main(argv=None) -> None:
         c.add_argument("--so", help="fontes: prefeitura,myside,aptovc,construtora,google")
         c.set_defaults(fn=cmd_coletar)
     sub.add_parser("resumo").set_defaults(fn=cmd_resumo)
+    j = sub.add_parser("juntar", help="junta dois registros do mesmo prédio (o 2º some no 1º)")
+    j.add_argument("manter", type=int)
+    j.add_argument("absorver", type=int)
+    j.set_defaults(fn=cmd_juntar)
     p = sub.add_parser("planilha")
     p.add_argument("arquivo")
     p.add_argument("--mostrar-colunas", action="store_true")
