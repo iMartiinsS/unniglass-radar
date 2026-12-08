@@ -126,8 +126,16 @@ guardadas em `dados/estacoes.json`.
 mostra a exata). Para distância/tempo reais e desenho pelas ruas, defina `ROTEADOR=ors` com
 `ORS_API_KEY` (OpenRouteService, grátis com cadastro) ou `ROTEADOR=google` com `GOOGLE_ROUTES_API_KEY`.
 
+**No celular, na rua (4G):** no computador que fica em casa, rode
+`powershell -ExecutionPolicy Bypass -File .\celular_windows.ps1`. Ele instala as dependências, pede uma
+senha (fica em `dados\senha.txt`), baixa o `cloudflared` oficial da Cloudflare e abre um túnel gratuito:
+aparece um link `https://....trycloudflare.com` que abre de qualquer lugar, com HTTPS (o GPS funciona).
+O computador precisa ficar ligado com a janela aberta, e o link muda cada vez que o script é aberto.
+Para um link fixo: conta gratuita na Cloudflare + túnel com nome (ou hospedar o app num servidor junto
+com o Supabase).
+
 **GPS:** o navegador do celular só libera a localização em HTTPS (ou em localhost). Pelo IP da rede
-local, use o endereço digitado; para GPS, publique o app com HTTPS (próximo passo, junto com o Supabase).
+local (sem túnel), use o endereço digitado.
 
 O app usa só a biblioteca padrão do Python; o Leaflet (mapa) vem junto em `web/vendor/leaflet`
 (licença BSD-2) e o fundo do mapa é do OpenStreetMap.

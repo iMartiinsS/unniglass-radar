@@ -8,6 +8,7 @@ O GPS do celular só funciona em HTTPS (ou localhost); pela rede local use o end
 """
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import mimetypes
@@ -88,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _autorizado(self) -> bool:
         senha = os.environ.get("RADAR_SENHA")
-        return not senha or self.headers.get("X-Senha") == senha
+        return not senha or hmac.compare_digest((self.headers.get("X-Senha") or "").encode(), senha.encode())
 
     def _corpo(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
