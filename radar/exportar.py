@@ -6,7 +6,8 @@ from pathlib import Path
 
 import config
 
-COLUNAS = ["id", "nome", "endereco", "bairro", "lat", "lng", "construtora", "area_min", "area_max",
+# lat/lng ficam no banco (cruzamento entre fontes e mapa da Fase 2), mas fora do CSV
+COLUNAS = ["id", "nome", "endereco", "bairro", "construtora", "area_min", "area_max",
            "preco_min", "preco_max", "fase", "data_prevista", "confianca", "motivo", "status_campo",
            "obs_campo", "sql_lote", "unidades", "fontes", "atualizado_em"]
 

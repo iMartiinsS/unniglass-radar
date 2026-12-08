@@ -106,7 +106,8 @@ def coletar(con, gravar, hoje: date | None = None) -> int:
         m2 = round(r["m2_por_unidade"])
         gravar(con, "prefeitura_ad", r["processo"],
                url="https://dados.prefeitura.sp.gov.br/dataset/ad",
-               nome=None, endereco=lt.get("endereco") or (r.get("endereco") if isinstance(r.get("endereco"), str) else None),
+               nome=None, endereco=lt.get("endereco") or (r.get("endereco") if isinstance(r.get("endereco"), str) else None)
+               or nominatim.endereco(lt.get("lat"), lt.get("lng")),
                bairro=nominatim.bairro(lt.get("lat"), lt.get("lng"))
                or next((r.get(c) for c in ("distrito", "subprefeitura") if isinstance(r.get(c), str)), None),
                lat=lt.get("lat"), lng=lt.get("lng"), construtora=interessado,
