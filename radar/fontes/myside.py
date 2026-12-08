@@ -28,7 +28,7 @@ def _ld(html: str) -> list[dict]:
 
 
 def listar_bairro(bairro: str) -> list[dict]:
-    """Itens da listagem: nome, url, metragem, ano de entrega, endereço, coordenadas."""
+    """URLs dos empreendimentos do bairro (+ metragem e ano quando a listagem já traz)."""
     itens, vistos = [], set()
     for pagina in range(1, MAX_PAGINAS + 1):
         url = f"{BASE}/apartamentos-venda-{bairro}-sao-paulo-sp" + (f"/pagina-{pagina}" if pagina > 1 else "")
@@ -36,24 +36,22 @@ def listar_bairro(bairro: str) -> list[dict]:
         if not html:
             break
         novos = 0
+        # Dados resumidos que vêm no JSON-LD (só parte dos cards)
+        resumo = {}
         for j in _ld(html):
-            if j.get("@type") != "SellAction":
-                continue
-            o = j.get("object") or {}
-            u = o.get("url")
-            if not u or u in vistos:
+            if j.get("@type") == "SellAction":
+                o = j.get("object") or {}
+                area = o.get("floorSize") or {}
+                resumo[o.get("url")] = {"area_max": _f(area.get("maxValue")),
+                                        "ano": str(o.get("yearBuilt") or "")[:4]}
+        # Todos os cards: links para a página do empreendimento
+        for caminho in re.findall(r'href="(/apartamento-venda-[a-z0-9-]+-sao-paulo-sp)"', html):
+            u = BASE + caminho
+            if u in vistos:
                 continue
             vistos.add(u)
             novos += 1
-            area = o.get("floorSize") or {}
-            geo = o.get("geo") or {}
-            itens.append({
-                "url": u, "nome": re.sub(r"^Apartamentos à venda no\s+", "", o.get("name", "")),
-                "area_min": _f(area.get("minValue")), "area_max": _f(area.get("maxValue")),
-                "ano": str(o.get("yearBuilt") or "")[:4],
-                "endereco": (o.get("address") or {}).get("streetAddress"),
-                "lat": _f(geo.get("latitude")), "lng": _f(geo.get("longitude")),
-            })
+            itens.append({"url": u, **resumo.get(u, {"area_max": None, "ano": ""})})
         if novos == 0 or f"pagina-{pagina + 1}" not in html:
             break
     return itens
@@ -126,9 +124,13 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
                 continue
             s, txt = sinal(d)
             chave = it["url"].rstrip("/").rsplit("/", 1)[-1]
-            gravar(con, "myside", chave, url=it["url"], nome=d.get("nome") or it["nome"],
-                   endereco=d.get("endereco") or it["endereco"], bairro=d.get("bairro"),
-                   lat=d.get("lat") or it["lat"], lng=d.get("lng") or it["lng"],
+            if d.get("area_max") is not None and d["area_max"] < config.AREA_MINIMA_M2:
+                continue
+            if d.get("data_prevista") and d["data_prevista"][:4] not in anos_alvo:
+                continue
+            gravar(con, "myside", chave, url=it["url"], nome=d.get("nome"),
+                   endereco=d.get("endereco"), bairro=d.get("bairro"),
+                   lat=d.get("lat"), lng=d.get("lng"),
                    construtora=d.get("construtora"), area_min=d.get("area_min"), area_max=d.get("area_max"),
                    preco_min=d.get("preco_min"), preco_max=d.get("preco_max"),
                    data_prevista=d.get("data_prevista"), sinal=s, detalhe=txt, dados_json=d)

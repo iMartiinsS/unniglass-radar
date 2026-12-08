@@ -33,7 +33,7 @@ BAIRROS = [
 USER_AGENT = "Mozilla/5.0 (compatible; unniglass-radar/0.1; uso interno)"
 INTERVALO_POR_HOST_S = 2.0      # pausa mínima entre requisições ao mesmo site
 CACHE_HORAS_LISTAGEM = 20        # listagens: recoleta 1x por dia
-CACHE_HORAS_DETALHE = 20
+CACHE_HORAS_DETALHE = 72         # página do empreendimento muda devagar
 CACHE_HORAS_PREFEITURA = 24 * 7  # extratos semestrais mudam pouco
 
 # Prefeitura: dataset CKAN do Sistema Aprova Digital (SMUL)
