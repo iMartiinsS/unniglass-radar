@@ -23,7 +23,7 @@ _ORDEM_FASE = {"Entregue": 0, "Entregando agora": 1, "Confirmar no local": 2, "E
 
 
 def _data_br(iso):
-    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if iso and len(iso) >= 10 else (iso or "")
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if isinstance(iso, str) and len(iso) >= 10 else ""
 
 
 def tabela(con, so_janela: bool = True) -> pd.DataFrame:
@@ -35,12 +35,12 @@ def tabela(con, so_janela: bool = True) -> pd.DataFrame:
         FROM predios p {filtro}""", con)
     if df.empty:
         return pd.DataFrame(columns=list(COLUNAS.values()))
-    df["padrao_txt"] = df["padrao"] + df["padrao_estimado"].map(lambda e: " (estimativa)" if e else "")
+    df["padrao_txt"] = df["padrao"].fillna("") + df["padrao_estimado"].map(lambda e: " (estimativa)" if e else "")
     df["area_txt"] = df.apply(lambda r: "" if pd.isna(r["area_max"]) else (
         f"{r['area_min']:.0f}–{r['area_max']:.0f}" if r["area_min"] and r["area_min"] != r["area_max"]
         else f"{r['area_max']:.0f}"), axis=1)
     df["preco_txt"] = df["preco_min"].map(lambda v: "" if pd.isna(v) else f"R$ {v:,.0f}".replace(",", "."))
-    df["data_prevista"] = df["data_prevista"].map(lambda d: f"{d[5:7]}/{d[:4]}" if d else "")
+    df["data_prevista"] = df["data_prevista"].map(lambda d: f"{d[5:7]}/{d[:4]}" if isinstance(d, str) and d else "")
     df["data_habitese"] = df["data_habitese"].map(_data_br)
     df["fontes"] = df["fontes"].fillna("").str.replace(",", " | ")
     df["regiao"] = df["regiao"].fillna(regioes.SEM_REGIAO)
