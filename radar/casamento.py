@@ -1,0 +1,117 @@
+"""Cruza registros de fontes diferentes que descrevem o mesmo prédio e consolida a tabela predios."""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date
+
+from radar import confianca
+from radar.db import agora
+from radar.util import distancia_m, normalizar, ponto_no_poligono, separar_endereco, similaridade_nome
+
+log = logging.getLogger(__name__)
+
+# Ordem de preferência para preencher cada campo do prédio
+_PRIORIDADE = ["construtora", "planilha", "myside", "aptovc", "prefeitura_ad"]
+
+
+def _pontuar(f: dict, p: dict, fontes_p: list[dict]) -> float:
+    """0 = não é o mesmo prédio. Quanto maior, mais certeza."""
+    if f.get("sql_lote") and f["sql_lote"] == p.get("sql_lote"):
+        return 10
+    d = distancia_m(f.get("lat"), f.get("lng"), p.get("lat"), p.get("lng"))
+    nome = similaridade_nome(f.get("nome"), p.get("nome"))
+    rua_f, num_f = separar_endereco(f.get("endereco"))
+    mesmo_endereco = any(
+        num_f and (rua_f, num_f) == separar_endereco(x.get("endereco")) for x in [p, *fontes_p])
+    # Lote da Prefeitura: o ponto do portal cai dentro do polígono do lote
+    for x in [f, *fontes_p]:
+        if x.get("poligono_json"):
+            anel = json.loads(x["poligono_json"])
+            alvo = p if x is f else f
+            if alvo.get("lat") and ponto_no_poligono(alvo["lng"], alvo["lat"], anel):
+                return 9
+    if mesmo_endereco:
+        return 8
+    if f.get("nome") is None or p.get("nome") is None:  # registro só da Prefeitura
+        return 6 if d <= 40 else 0
+    if d <= 80 and nome >= 0.55:
+        return 5 + nome
+    if d <= 250 and nome >= 0.85:
+        return 4 + nome
+    if d == float("inf") and nome >= 0.9 and normalizar(f.get("bairro")) == normalizar(p.get("bairro")):
+        return 3
+    return 0
+
+
+def casar_pendentes(con) -> int:
+    """Liga cada fonte nova a um prédio existente ou cria um prédio novo."""
+    predios = [dict(r) for r in con.execute("SELECT * FROM predios")]
+    por_predio: dict[int, list[dict]] = {}
+    for r in con.execute("SELECT * FROM fontes WHERE predio_id IS NOT NULL"):
+        por_predio.setdefault(r["predio_id"], []).append(dict(r))
+    novos = 0
+    # Fontes com nome primeiro (portais), Prefeitura por último: ela casa com o que já existe
+    pend = [dict(r) for r in con.execute(
+        "SELECT * FROM fontes WHERE predio_id IS NULL ORDER BY CASE tipo "
+        "WHEN 'planilha' THEN 0 WHEN 'myside' THEN 1 WHEN 'aptovc' THEN 2 ELSE 3 END, id")]
+    for f in pend:
+        melhor, nota = None, 0.0
+        for p in predios:
+            s = _pontuar(f, p, por_predio.get(p["id"], []))
+            if s > nota:
+                melhor, nota = p, s
+        if melhor is None:
+            t = agora()
+            cur = con.execute(
+                "INSERT INTO predios (nome, endereco, bairro, lat, lng, construtora, sql_lote, criado_em, "
+                "atualizado_em) VALUES (?,?,?,?,?,?,?,?,?)",
+                (f.get("nome"), f.get("endereco"), f.get("bairro"), f.get("lat"), f.get("lng"),
+                 f.get("construtora"), f.get("sql_lote"), t, t))
+            melhor = {"id": cur.lastrowid, "nome": f.get("nome"), "endereco": f.get("endereco"),
+                      "bairro": f.get("bairro"), "lat": f.get("lat"), "lng": f.get("lng"),
+                      "sql_lote": f.get("sql_lote")}
+            predios.append(melhor)
+            novos += 1
+        con.execute("UPDATE fontes SET predio_id=? WHERE id=?", (melhor["id"], f["id"]))
+        por_predio.setdefault(melhor["id"], []).append(f)
+        # Mantém o prédio em memória atualizado para os próximos casamentos
+        for k in ("nome", "lat", "lng", "sql_lote", "endereco", "bairro"):
+            if not melhor.get(k) and f.get(k):
+                melhor[k] = f[k]
+    return novos
+
+
+def _escolher(fontes: list[dict], campo: str):
+    for tipo in _PRIORIDADE:
+        for f in fontes:
+            if f["tipo"] == tipo and f.get(campo) not in (None, ""):
+                return f[campo]
+    return None
+
+
+def consolidar(con, hoje: date | None = None) -> None:
+    """Recalcula os campos de cada prédio a partir das fontes. Não toca nos campos de campo."""
+    for p in [dict(r) for r in con.execute("SELECT * FROM predios")]:
+        fontes = [dict(r) for r in con.execute("SELECT * FROM fontes WHERE predio_id=?", (p["id"],))]
+        if not fontes:
+            continue
+        manual = json.loads(p["manual_json"] or "{}")
+        v = {c: _escolher(fontes, c) for c in ("nome", "endereco", "bairro", "construtora", "sql_lote",
+                                               "unidades", "data_prevista")}
+        # Coordenadas: portal/planilha (ponto do prédio) antes do centro do lote
+        v["lat"], v["lng"] = next(((f["lat"], f["lng"]) for t in _PRIORIDADE for f in fontes
+                                   if f["tipo"] == t and f.get("lat")), (None, None))
+        areas = [a for f in fontes for a in (f.get("area_min"), f.get("area_max")) if a]
+        precos = [a for f in fontes for a in (f.get("preco_min"), f.get("preco_max")) if a]
+        v.update(area_min=min(areas) if areas else None, area_max=max(areas) if areas else None,
+                 preco_min=min(precos) if precos else None, preco_max=max(precos) if precos else None)
+        v.update({k: val for k, val in manual.items() if k in v})
+        r = confianca.avaliar(fontes, bool(p["campo_confirmou_entrega"]), hoje, v["data_prevista"])
+        con.execute(
+            "UPDATE predios SET nome=?, endereco=?, bairro=?, construtora=?, sql_lote=?, unidades=?, "
+            "data_prevista=?, lat=?, lng=?, area_min=?, area_max=?, preco_min=?, preco_max=?, fase=?, "
+            "confianca=?, motivo=?, na_janela=?, atualizado_em=? WHERE id=?",
+            (v["nome"], v["endereco"], v["bairro"], v["construtora"], v["sql_lote"], v["unidades"],
+             v["data_prevista"], v["lat"], v["lng"], v["area_min"], v["area_max"], v["preco_min"],
+             v["preco_max"], r.fase, r.confianca, r.motivo, int(r.na_janela), agora(), p["id"]))
