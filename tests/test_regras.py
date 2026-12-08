@@ -9,7 +9,7 @@ from radar import casamento, db  # noqa: E402
 from radar.confianca import avaliar  # noqa: E402
 from radar.fontes.construtora import classificar  # noqa: E402
 from radar.planilha import mapear_colunas  # noqa: E402
-from radar.util import data_iso, separar_endereco  # noqa: E402
+from radar.util import data_iso, separar_endereco, similaridade_nome  # noqa: E402
 
 HOJE = date(2026, 12, 8)
 
@@ -77,6 +77,11 @@ def test_datas():
     assert data_iso("2026-10-31") == "2026-10-31"
     assert data_iso("10/2026") == "2026-10-01"
     assert data_iso(2026) is None
+
+
+def test_nome_contido():
+    assert similaridade_nome("View JT", "View JT Vila Mariana") >= 0.85
+    assert similaridade_nome("Moema", "Lis Moema") < 0.85  # uma palavra só não basta
 
 
 def test_endereco():

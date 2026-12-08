@@ -35,6 +35,9 @@ def similaridade_nome(a: str | None, b: str | None) -> float:
     tb = [p for p in normalizar(b).split() if p not in _PALAVRAS_VAZIAS]
     if not ta or not tb:
         return 0.0
+    # "View JT" x "View JT Vila Mariana": um nome contido no outro (portais somam o bairro)
+    if len(ta) >= 2 and set(ta) <= set(tb) or len(tb) >= 2 and set(tb) <= set(ta):
+        return 0.9
     return SequenceMatcher(None, " ".join(ta), " ".join(tb)).ratio()
 
 

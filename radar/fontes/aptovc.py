@@ -58,9 +58,6 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
             continue
         log.info("apto.vc %s: %d empreendimentos na listagem", b, len(itens))
         for it in itens:
-            areas = numeros(it.get("area"))
-            if areas and max(areas) < config.AREA_MINIMA_M2:
-                continue
             if ((it.get("status") or {}).get("name") or "").lower().startswith("lan"):
                 continue  # lançamento: entrega costuma ser em 3+ anos
             d = detalhe(it["permalink"])
@@ -71,7 +68,13 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
                 continue
             areas = numeros(d.get("unitText")) or numeros(d.get("area"))
             areas = [a for a in areas if 15 <= a <= 2000]
-            empresas = [c["name"] for s in d.get("companySections") or [] for c in s.get("companies") or []]
+            # O "area" da listagem é a menor planta; o filtro usa a maior, vinda da página
+            if areas and max(areas) < config.AREA_MINIMA_M2:
+                continue
+            # Só incorporação/construção (a página também lista arquitetos e paisagistas)
+            empresas = [c["name"] for s in d.get("companySections") or []
+                        if re.search(r"incorpora|constru", s.get("name") or "", re.I)
+                        for c in s.get("companies") or []]
             s, txt = sinal(d)
             gravar(con, "aptovc", str(d.get("id") or it["id"]), url=it["permalink"], nome=d.get("name"),
                    endereco=d.get("address"),
