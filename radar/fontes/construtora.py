@@ -133,26 +133,42 @@ def _tokens_bairro() -> set[str]:
     return (b | {"ibirapuera", "paulista", "klabin", "clementino", "madalena", "pinheiros", "moema"}) - {"vila", "alto", "jardim"}
 
 
-def tokens_proprios(nome: str) -> set[str]:
+_NAO_EMPREENDIMENTO = re.compile(r"/(?:blog|news|noticias?|post|posts|magazine|imprensa|sobre|tag|category|"
+                                 r"categoria|icones?-[\w-]+|institucional|ri|trabalhe)(?:/|-|$)", re.I)
+
+
+def tokens_proprios(nome: str, construtora: str | None = None) -> set[str]:
     """Parte do nome que identifica o prédio: sem bairros (Ibirapuera, Moema...) e palavras genéricas.
     'Mirant Ibirapuera' -> {'mirant'}; 'LIS Moema' -> {'lis'}."""
     bairros = {t for bs in config.REGIOES_INICIAIS.values() for b in bs for t in normalizar(b).split()}
     bairros |= {"ibirapuera", "paulista", "klabin", "clementino", "madalena", "pinheiros", "moema"}
-    return {t for t in normalizar(nome).split() if len(t) >= 3 and t not in bairros and t not in _GENERICAS}
+    marca = set(normalizar(construtora).split()) if construtora else set()
+    return {t for t in normalizar(nome).split()
+            if len(t) >= 3 and t not in bairros and t not in _GENERICAS and t not in marca}
 
 
 def achar_pagina(construtora: str, nome: str) -> str | None:
-    """Página do empreendimento no site oficial. A URL precisa conter a parte própria do nome
-    (o bairro sozinho não basta: 'Omni Ibirapuera' não é 'Mirant Ibirapuera')."""
-    cfg = config_da_construtora(construtora)
-    if not cfg or not nome:
-        return None
-    proprios = tokens_proprios(nome)
-    if not proprios:
-        return None
+    """Página do empreendimento no site oficial (tenta cada construtora da lista "A, B").
+    A URL precisa conter a parte própria do nome: o bairro sozinho não basta ('Omni Ibirapuera'
+    não é 'Mirant Ibirapuera') e a marca da própria construtora também não ('MAC Pinheiros' no
+    site da MAC). Já 'Lindenberg Ibirapuera' no site da EZTEC vale."""
+    for parte in (construtora or "").split(","):
+        cfg = config_da_construtora(parte.strip())
+        if cfg and nome:
+            proprios = tokens_proprios(nome, cfg["nome"]) - set(normalizar(parte).split())
+            if proprios:
+                u = _melhor_pagina(cfg, nome, proprios)
+                if u:
+                    return u
+    return None
+
+
+def _melhor_pagina(cfg: dict, nome: str, proprios: set[str]) -> str | None:
     alvo = slug(nome)
     melhor, nota = None, 0.0
     for u in urls_da_construtora(cfg):
+        if _NAO_EMPREENDIMENTO.search("/" + u.split("://", 1)[-1].split("/", 1)[-1]):
+            continue
         caminho = normalizar(u.split("://", 1)[-1].split("/", 1)[-1].replace("-", " ").replace("/", " ")
                              .replace("_", " "))
         if not all(t in caminho.split() for t in proprios):
@@ -175,13 +191,17 @@ def achar_pagina(construtora: str, nome: str) -> str | None:
     return melhor
 
 
-def pagina_confere(texto: str, nome: str) -> bool:
+def pagina_confere(texto: str, nome: str, construtora: str | None = None) -> bool:
     """O texto da página precisa citar a parte própria do nome do prédio."""
-    t = normalizar(texto)
-    return all(tok in t for tok in tokens_proprios(nome))
+    t = set(normalizar(texto).split())
+    proprios = tokens_proprios(nome)
+    return bool(proprios) and all(tok in t for tok in proprios)
 
 
 def coletar(con, gravar) -> int:
+    # Refaz a checagem do zero: páginas erradas de rodadas anteriores não podem ficar valendo
+    # (a fonte "planilha:..." vem da sua planilha e é mantida).
+    con.execute("DELETE FROM fontes WHERE tipo='construtora' AND chave NOT LIKE 'planilha:%'")
     n = 0
     for p in con.execute("SELECT * FROM predios WHERE na_janela=1 AND construtora IS NOT NULL"):
         manual = json.loads(p["manual_json"] or "{}")
@@ -196,7 +216,7 @@ def coletar(con, gravar) -> int:
         if not html:
             continue
         texto = texto_principal(html)
-        if not manual.get("url_construtora") and not pagina_confere(texto, p["nome"]):
+        if not manual.get("url_construtora") and not pagina_confere(texto, p["nome"], p["construtora"]):
             log.info("construtora: %s não cita %r, ignorado", url, p["nome"])
             continue
         s, trecho = classificar(texto)

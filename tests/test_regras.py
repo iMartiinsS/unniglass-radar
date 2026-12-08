@@ -243,3 +243,11 @@ def test_nome_proprio_construtora():
     assert construtora.tokens_proprios("Mirant Ibirapuera") == {"mirant"}
     assert construtora.pagina_confere("Conheça o Mirant Ibirapuera, pronto para morar", "Mirant Ibirapuera")
     assert not construtora.pagina_confere("Omni Ibirapuera pronto para morar", "Mirant Ibirapuera")
+
+
+def test_pagina_construtora_falsos_positivos():
+    from radar.fontes import construtora
+    assert construtora.tokens_proprios("MAC Pinheiros", "MAC") == set()
+    assert construtora._NAO_EMPREENDIMENTO.search("/skr-news/post/skr-conquista-selo-aqua-hqe-para-lizz-177/")
+    assert construtora._NAO_EMPREENDIMENTO.search("/icones-mac/")
+    assert not construtora._NAO_EMPREENDIMENTO.search("/empreendimento/ayya-jardins/")

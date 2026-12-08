@@ -129,9 +129,9 @@ def imprimir_resumo(con) -> None:
     print("\nTop 10 por prioridade de visita:")
     for r in con.execute(f"SELECT * FROM predios WHERE {filtro} ORDER BY prioridade DESC, "
                          "CASE padrao WHEN 'Alto' THEN 0 ELSE 1 END, confianca DESC LIMIT 10"):
-        print(f"  {r['prioridade']:>3}  {r['nome'] or '(sem nome)'} [{r['padrao']}] · {r['fase']} "
+        print(f"  {r['prioridade']:>3}  {r['nome'] or '(sem nome, só Prefeitura)'} [{r['padrao']}] · {r['fase']} "
               f"({r['confianca_nivel']}, {r['origem']}) · {r['regiao']} · {r['endereco'] or ''}")
-    auto = con.execute(f"SELECT nome, bairro, regiao FROM predios WHERE {filtro} AND regiao_auto=1").fetchall()
+    auto = con.execute(f"SELECT COALESCE(nome, endereco) nome, bairro, regiao FROM predios WHERE {filtro} AND regiao_auto=1").fetchall()
     if auto:
         print("\nRegião automática (bairro fora das regiões, revisar):")
         for r in auto:
