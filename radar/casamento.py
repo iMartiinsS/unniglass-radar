@@ -5,7 +5,7 @@ import json
 import logging
 from datetime import date
 
-from radar import confianca
+from radar import confianca, prioridade
 from radar.db import agora
 from radar.util import distancia_m, normalizar, ponto_no_poligono, separar_endereco, similaridade_nome
 
@@ -136,13 +136,17 @@ def consolidar(con, hoje: date | None = None, geocodificar: bool = True) -> None
                                                                 bairro_portal)
         r = confianca.avaliar(fontes, p["fase_campo"], hoje, v["data_prevista"], p["alerta"])
         na_janela = r.na_janela or p["status_campo"] != "A visitar" or bool(p["fase_campo"])
+        prio = prioridade.calcular(r.fase, r.confianca, v["padrao"], bool(v["padrao_estimado"]), v["unidades"],
+                                   r.data_emissao, v["data_prevista"], r.data_habitese, hoje)
         con.execute(
-            "UPDATE predios SET nome=?, endereco=?, bairro=?, distrito=?, regiao=?, construtora=?, sql_lote=?, "
-            "unidades=?, data_prevista=?, data_habitese=?, lat=?, lng=?, area_min=?, area_max=?, preco_min=?, "
-            "preco_max=?, padrao=?, padrao_estimado=?, padrao_obs=?, fase=?, confianca=?, confianca_nivel=?, "
-            "origem=?, motivo=?, na_janela=?, atualizado_em=? WHERE id=?",
+            "UPDATE predios SET nome=?, endereco=?, bairro=?, distrito=?, regiao=?, regiao_auto=0, construtora=?, "
+            "sql_lote=?, unidades=?, data_prevista=?, data_habitese=?, data_emissao=?, lat=?, lng=?, area_min=?, "
+            "area_max=?, preco_min=?, preco_max=?, padrao=?, padrao_estimado=?, padrao_obs=?, fase=?, "
+            "confianca=?, confianca_nivel=?, origem=?, motivo=?, na_janela=?, prioridade=?, atualizado_em=? "
+            "WHERE id=?",
             (v["nome"], v["endereco"], v["bairro"], v["distrito"], v["regiao"], v["construtora"], v["sql_lote"],
-             v["unidades"], v["data_prevista"], r.data_habitese, v["lat"], v["lng"], v["area_min"],
-             v["area_max"], v["preco_min"], v["preco_max"], v["padrao"], int(v["padrao_estimado"]),
-             v["padrao_obs"], r.fase, r.confianca, r.nivel, r.origem, r.motivo, int(na_janela), agora(),
-             p["id"]))
+             v["unidades"], v["data_prevista"], r.data_habitese, r.data_emissao, v["lat"], v["lng"],
+             v["area_min"], v["area_max"], v["preco_min"], v["preco_max"], v["padrao"],
+             int(v["padrao_estimado"]), v["padrao_obs"], r.fase, r.confianca, r.nivel, r.origem, r.motivo,
+             int(na_janela), prio, agora(), p["id"]))
+    regioes.atribuir_automaticas(con)

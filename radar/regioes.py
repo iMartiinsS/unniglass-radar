@@ -71,3 +71,34 @@ def regiao_de(con_ou_mapa, *nomes: str | None) -> str:
             if any(_casa(b, nome) for b in bairros):
                 return regiao
     return SEM_REGIAO
+
+
+def centros(con) -> dict[str, tuple[float, float]]:
+    """Centro (média lat/lng) dos prédios de cada região, só dos que caíram nela pelo bairro."""
+    out = {}
+    for r in con.execute("SELECT regiao, AVG(lat) lat, AVG(lng) lng FROM predios WHERE lat IS NOT NULL "
+                         "AND regiao IS NOT NULL AND regiao != ? AND COALESCE(regiao_auto, 0) = 0 "
+                         "GROUP BY regiao", (SEM_REGIAO,)):
+        out[r["regiao"]] = (r["lat"], r["lng"])
+    return out
+
+
+def mais_proxima(centros_: dict[str, tuple[float, float]], lat: float | None, lng: float | None) -> str | None:
+    from radar.util import distancia_m
+    if lat is None or lng is None or not centros_:
+        return None
+    return min(centros_, key=lambda k: distancia_m(lat, lng, *centros_[k]))
+
+
+def atribuir_automaticas(con) -> int:
+    """Bairro fora de todas as regiões: vai para a região mais próxima (centro dos prédios dela)
+    e fica marcado regiao_auto=1 para revisão. Nenhum prédio fica "Sem região" se tiver coordenada."""
+    c = centros(con)
+    n = 0
+    for p in con.execute("SELECT id, lat, lng FROM predios WHERE regiao = ? OR regiao_auto = 1",
+                         (SEM_REGIAO,)).fetchall():
+        reg = mais_proxima(c, p["lat"], p["lng"])
+        if reg:
+            con.execute("UPDATE predios SET regiao=?, regiao_auto=1 WHERE id=?", (reg, p["id"]))
+            n += 1
+    return n

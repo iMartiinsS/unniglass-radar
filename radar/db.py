@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS predios (
     bairro          TEXT,
     distrito        TEXT,
     regiao          TEXT,
+    regiao_auto     INTEGER DEFAULT 0,  -- 1 = bairro fora das regiões; pegou a região mais próxima
     lat             REAL,
     lng             REAL,
     construtora     TEXT,
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS predios (
     padrao_obs      TEXT,
     data_prevista   TEXT,          -- AAAA-MM-DD (dia 01 quando só há mês)
     data_habitese   TEXT,          -- data do pedido de habite-se na Prefeitura
+    data_emissao    TEXT,          -- data de emissão do Certificado de Conclusão (se houver fonte)
     sql_lote        TEXT,
     unidades        INTEGER,
     fase            TEXT,
@@ -52,6 +54,7 @@ CREATE TABLE IF NOT EXISTS predios (
     origem          TEXT,          -- equipe / construtora / Prefeitura / portal
     motivo          TEXT,
     na_janela       INTEGER DEFAULT 0,
+    prioridade      INTEGER,       -- 0 a 100, ver radar/prioridade.py
     -- Campo (equipe na rua). O script nunca sobrescreve estes campos.
     status_campo    TEXT DEFAULT 'A visitar',
     fase_campo      TEXT,          -- Entregue / Em obras, visto pela equipe
@@ -106,6 +109,11 @@ CREATE TABLE IF NOT EXISTS historico_campo (
     em          TEXT
 );
 
+CREATE TABLE IF NOT EXISTS meta (
+    chave TEXT PRIMARY KEY,
+    valor TEXT
+);
+
 CREATE TABLE IF NOT EXISTS execucoes (
     id      INTEGER PRIMARY KEY,
     inicio  TEXT,
@@ -132,12 +140,39 @@ def conectar(caminho=None) -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(ESQUEMA)
+    _migrar(con)
+    return con
+
+
+_COLUNAS_NOVAS = {"predios": {"regiao_auto": "INTEGER DEFAULT 0", "data_emissao": "TEXT",
+                              "prioridade": "INTEGER"}}
+
+
+def _migrar(con: sqlite3.Connection) -> None:
+    """Bancos criados por versões anteriores ganham as colunas e os bairros novos."""
+    for tabela, cols in _COLUNAS_NOVAS.items():
+        existentes = {r["name"] for r in con.execute(f"PRAGMA table_info({tabela})")}
+        for c, tipo in cols.items():
+            if c not in existentes:
+                con.execute(f"ALTER TABLE {tabela} ADD COLUMN {c} {tipo}")
+    versao_final = max(config.REGIOES_ATUALIZACOES, default=1)
     if not con.execute("SELECT 1 FROM regioes LIMIT 1").fetchone():
         for nome, bairros in config.REGIOES_INICIAIS.items():
             rid = con.execute("INSERT INTO regioes (nome) VALUES (?)", (nome,)).lastrowid
             con.executemany("INSERT INTO regiao_bairros VALUES (?, ?)", [(rid, b) for b in bairros])
-        con.commit()
-    return con
+        versao = versao_final
+    else:
+        r = con.execute("SELECT valor FROM meta WHERE chave='regioes_versao'").fetchone()
+        versao = int(r["valor"]) if r else 1
+        for v in sorted(k for k in config.REGIOES_ATUALIZACOES if k > versao):
+            for nome, bairros in config.REGIOES_ATUALIZACOES[v].items():
+                rid = con.execute("SELECT id FROM regioes WHERE nome=?", (nome,)).fetchone()
+                if rid:  # região renomeada/apagada pelo usuário: não recria
+                    con.executemany("INSERT OR IGNORE INTO regiao_bairros VALUES (?, ?)",
+                                    [(rid["id"], b) for b in bairros])
+        versao = max(versao, versao_final)
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('regioes_versao', ?)", (str(versao),))
+    con.commit()
 
 
 def gravar_fonte(con: sqlite3.Connection, tipo: str, chave: str, **dados) -> int:

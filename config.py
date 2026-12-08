@@ -18,7 +18,8 @@ HABITESE_JANELA_MESES = 9       # entre 4 e 9 meses       -> "Confirmar no local
 
 # ---------------------------------------------------------------- perfil
 AREA_ALTO_M2 = 120       # Alto padrão: maior planta a partir de ~120 m²
-AREA_BOM_M2 = 80         # Bom padrão: a partir de ~80 m² + suíte + varanda + vaga
+AREA_BOM_M2 = 80          # Bom padrão: a partir de ~80 m² + suíte + varanda + vaga
+AREA_STUDIO_M2 = 50       # menor planta abaixo disso + maior planta Alto/Bom = "torre mista"
 # Só Prefeitura (sem planta): área construída total ÷ unidades. Inclui áreas comuns e garagem.
 PREF_M2_UNID_ALTO = 200  # >= 200 m² construídos/unid. ≈ planta de 120 m²  -> Alto (estimativa)
 PREF_M2_UNID_BOM = 140   # 140–200                                        -> Bom (estimativa); < 140 = compacto
@@ -32,14 +33,24 @@ PENALIDADE_ALERTA_GOOGLE = 25
 # ---------------------------------------------------------------- regiões iniciais
 # Só usadas para criar a tabela na primeira vez; depois edite pelo comando "regioes".
 REGIOES_INICIAIS = {
-    "Vila Mariana / Klabin": ["Vila Mariana", "Chácara Klabin", "Vila Clementino", "Paraíso", "Aclimação"],
+    "Vila Mariana / Klabin": ["Vila Mariana", "Chácara Klabin", "Vila Clementino", "Paraíso", "Aclimação",
+                              "Mirandópolis"],
     "Ipiranga": ["Ipiranga", "Alto do Ipiranga", "Vila Dom Pedro I", "Sacomã", "Cursino"],
     "Moema / Ibirapuera": ["Moema", "Indianópolis", "Ibirapuera"],
     "Brooklin / Campo Belo": ["Brooklin", "Campo Belo", "Vila Nova Conceição", "Vila Olímpia"],
-    "Pinheiros / Vila Madalena": ["Pinheiros", "Vila Madalena", "Sumarezinho", "Perdizes"],
+    "Pinheiros / Vila Madalena": ["Pinheiros", "Vila Madalena", "Sumarezinho", "Perdizes",
+                                  "Alto de Pinheiros", "Vila Ida", "Boaçava", "Pompéia"],
     "Jardins / Paulista": ["Jardim Paulista", "Cerqueira César", "Bela Vista", "Higienópolis"],
-    "Mooca / Tatuapé": ["Mooca", "Tatuapé"],
-    "Butantã": ["Butantã"],
+    "Mooca / Tatuapé": ["Mooca", "Tatuapé", "Vila Carrão"],
+    "Butantã": ["Butantã", "Caxingui", "Morumbi"],
+}
+# Bairros acrescentados depois da criação do banco: aplicados uma única vez em bancos antigos
+# (se você remover um deles depois, ele não volta).
+REGIOES_ATUALIZACOES = {
+    2: {"Vila Mariana / Klabin": ["Mirandópolis"],
+        "Pinheiros / Vila Madalena": ["Alto de Pinheiros", "Vila Ida", "Boaçava", "Pompéia"],
+        "Mooca / Tatuapé": ["Vila Carrão"],
+        "Butantã": ["Caxingui", "Morumbi"]},
 }
 # Bairros do teste rápido
 BAIRROS_TESTE = ["Vila Mariana", "Pinheiros", "Moema", "Ibirapuera", "Butantã"]
@@ -63,27 +74,27 @@ GEOSAMPA_WFS = "https://wfs.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wf
 # (e cada domínio precisa estar liberado na rede do ambiente onde o script roda).
 # "fonte" diz de onde veio o domínio.
 CONSTRUTORAS = {
-    "Lavvi":         {"dominio": "www.lavvi.com.br",            "fonte": "apto.vc", "aprovado": False},
-    "Even":          {"dominio": "www.even.com.br",             "fonte": "apto.vc", "aprovado": False},
-    "EZTEC":         {"dominio": "www.eztec.com.br",            "fonte": "apto.vc", "aprovado": False},
-    "Lindenberg":    {"dominio": "lindenberg.com.br",           "fonte": "apto.vc", "aprovado": False},
-    "Gafisa":        {"dominio": "www.gafisa.com.br",           "fonte": "política de privacidade da Gafisa", "aprovado": False},
-    "Trisul":        {"dominio": "trisul-sa.com.br",            "fonte": "Yahoo Finance / StockAnalysis", "aprovado": False},
-    "Mitre":         {"dominio": "www.mitrerealty.com.br",      "fonte": "apto.vc", "aprovado": False},
-    "Cyrela":        {"dominio": "www.cyrela.com.br",           "fonte": "Reclame Aqui / registro do domínio", "aprovado": False},
-    "Living":        {"dominio": "www.living.com.br",           "fonte": "NÃO VERIFICADO (marca da Cyrela)", "aprovado": False},
-    "Kallas":        {"dominio": "grupokallas.com.br",          "fonte": "apto.vc", "aprovado": False},
-    "Helbor":        {"dominio": "www.helbor.com.br",           "fonte": "apto.vc", "aprovado": False},
-    "MAC":           {"dominio": "www.mac.com.br",              "fonte": "apto.vc", "aprovado": False},
-    "Idea Zarvos":   {"dominio": "www.ideazarvos.com.br",       "fonte": "ZoomInfo", "aprovado": False},
-    "Fibra Experts": {"dominio": "www.fibraexperts.com.br",     "fonte": "comunicado à imprensa (PR Newswire)", "aprovado": False},
-    "Setin":         {"dominio": "www.setin.com.br",            "fonte": "apto.vc", "aprovado": False},
-    "SKR":           {"dominio": "skr.com.br",                  "fonte": "diretório Ampliz", "aprovado": False},
-    "Yuny":          {"dominio": "www.yuny.com.br",             "fonte": "apto.vc", "aprovado": False},
-    "Exto":          {"dominio": "www.exto.com.br",             "fonte": "apto.vc", "aprovado": False},
-    "Tegra":         {"dominio": "www.tegraincorporadora.com.br", "fonte": "apto.vc", "aprovado": False},
-    "MPD":           {"dominio": "www.mpd.com.br",              "fonte": "apto.vc", "aprovado": False},
-    "Mbigucci":      {"dominio": "www.mbigucci.com.br",         "fonte": "apto.vc", "aprovado": False},
-    "Diálogo":       {"dominio": "www.dialogo.com.br",          "fonte": "apto.vc", "aprovado": False},
-    "Gamaro":        {"dominio": "gamaro.com.br",               "fonte": "apto.vc", "aprovado": False},
+    "Lavvi":         {"dominio": "www.lavvi.com.br",            "fonte": "apto.vc", "aprovado": True},
+    "Even":          {"dominio": "www.even.com.br",             "fonte": "apto.vc", "aprovado": True, "listagens": ["https://www.even.com.br/"]},
+    "EZTEC":         {"dominio": "www.eztec.com.br",            "fonte": "apto.vc", "aprovado": True},
+    "Lindenberg":    {"dominio": "lindenberg.com.br",           "fonte": "apto.vc", "aprovado": True},
+    "Gafisa":        {"dominio": "www.gafisa.com.br", "fonte": "checagem 08/12: lista Vinci Moema, Invert Campo Belo", "aprovado": True, "listagens": ["https://www.gafisa.com.br/imoveis/todos"]},
+    "Trisul":        {"dominio": "www.trisul-sa.com.br", "fonte": "checagem 08/12: lista Mirant Ibirapuera", "aprovado": True},
+    "Mitre":         {"dominio": "www.mitrerealty.com.br",      "fonte": "apto.vc", "aprovado": True},
+    "Cyrela":        {"dominio": "www.cyrela.com.br", "fonte": "checagem 08/12: lista LIS Moema", "aprovado": True},
+    "Living":        {"dominio": "www.living.com.br",           "fonte": "REPROVADO 08/12: site não mostra Living Only Ipiranga nem The Edition", "aprovado": False},
+    "Kallas":        {"dominio": "grupokallas.com.br",          "fonte": "REPROVADO 08/12: site não lista Now Residence", "aprovado": False},
+    "Helbor":        {"dominio": "helbor.com.br",           "fonte": "apto.vc", "aprovado": True},
+    "MAC":           {"dominio": "mac.com.br",              "fonte": "apto.vc", "aprovado": True},
+    "Idea Zarvos":   {"dominio": "www.ideazarvos.com.br", "fonte": "checagem 08/12: lista Iperó 111", "aprovado": True},
+    "Fibra Experts": {"dominio": "www.fibraexperts.com.br", "fonte": "checagem 08/12: lista Gaia Ibirapuera e Voga Paulista", "aprovado": True, "listagens": ["https://www.fibraexperts.com.br/portfolio", "https://www.fibraexperts.com.br/"]},
+    "Setin":         {"dominio": "www.setin.com.br",            "fonte": "apto.vc", "aprovado": True},
+    "SKR":           {"dominio": "skr.com.br", "fonte": "checagem 08/12: lista Ayya Jardins e Casa Ibirapuera", "aprovado": True},
+    "Yuny":          {"dominio": "www.yuny.com.br",             "fonte": "apto.vc", "aprovado": True},
+    "Exto":          {"dominio": "www.exto.com.br",             "fonte": "apto.vc", "aprovado": True},
+    "Tegra":         {"dominio": "www.tegraincorporadora.com.br", "fonte": "apto.vc", "aprovado": True},
+    "MPD":           {"dominio": "www.mpd.com.br",              "fonte": "apto.vc", "aprovado": True},
+    "Mbigucci":      {"dominio": "mbigucci.com.br",         "fonte": "apto.vc", "aprovado": True},
+    "Diálogo":       {"dominio": "www.dialogo.com.br",          "fonte": "apto.vc", "aprovado": True},
+    "Gamaro":        {"dominio": "gamaro.com.br",               "fonte": "apto.vc", "aprovado": True},
 }

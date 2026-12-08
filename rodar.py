@@ -125,6 +125,17 @@ def imprimir_resumo(con) -> None:
     exc = con.execute("SELECT count(*) FROM predios WHERE na_janela=1 AND (padrao='Baixo' OR padrao IS NULL)"
                       ).fetchone()[0]
     print(f"\nPadrão: Alto {pad.get('Alto', 0)} · Bom {pad.get('Bom', 0)} · excluídos (baixo padrão/sem metragem) {exc}")
+    filtro = "padrao IN ('Alto','Bom') AND (na_janela=1 OR status_campo <> 'A visitar' OR fase_campo IS NOT NULL)"
+    print("\nTop 10 por prioridade de visita:")
+    for r in con.execute(f"SELECT * FROM predios WHERE {filtro} ORDER BY prioridade DESC, "
+                         "CASE padrao WHEN 'Alto' THEN 0 ELSE 1 END, confianca DESC LIMIT 10"):
+        print(f"  {r['prioridade']:>3}  {r['nome'] or '(sem nome)'} [{r['padrao']}] · {r['fase']} "
+              f"({r['confianca_nivel']}, {r['origem']}) · {r['regiao']} · {r['endereco'] or ''}")
+    auto = con.execute(f"SELECT nome, bairro, regiao FROM predios WHERE {filtro} AND regiao_auto=1").fetchall()
+    if auto:
+        print("\nRegião automática (bairro fora das regiões, revisar):")
+        for r in auto:
+            print(f"  {r['nome']} · bairro {r['bairro']} -> {r['regiao']}")
 
 
 def cmd_resumo(a) -> None:

@@ -2,6 +2,7 @@
 
 - Alto (prioridade 1): maior planta >= ~120 m².
 - Bom  (prioridade 2): maior planta >= ~80 m², com suíte, varanda e vaga.
+- Torre mista (studios + plantas grandes): vale a maior planta, com "torre mista" na observação.
 - Excluído: Minha Casa Minha Vida, HIS/HMP, studios/compactos, maior planta < 80 m²
   (abaixo de ~70 m² sempre; entre 70 e 80 não chega no "Bom").
 Quando o portal não diz se tem suíte/varanda/vaga, o prédio fica "Bom" com a observação
@@ -59,7 +60,15 @@ def eh_social(txt: str) -> bool:
 
 
 def classificar(area_max: float | None, n_suites: int | None = None, n_vagas: int | None = None,
-                varanda: bool | None = None, social: bool = False) -> Perfil:
+                varanda: bool | None = None, social: bool = False, area_min: float | None = None) -> Perfil:
+    """Classifica pela MAIOR planta. Se a menor for studio/compacto, marca "torre mista"."""
+    pf = _classificar(area_max, n_suites, n_vagas, varanda, social)
+    if pf.padrao in (ALTO, BOM) and area_min is not None and area_min < config.AREA_STUDIO_M2:
+        pf.obs += f"; torre mista (studios/compactos de {area_min:.0f} m² + plantas grandes)"
+    return pf
+
+
+def _classificar(area_max, n_suites, n_vagas, varanda, social) -> Perfil:
     if social:
         return Perfil(BAIXO, False, "MCMV/HIS/HMP")
     if area_max is None:

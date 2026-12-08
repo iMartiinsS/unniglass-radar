@@ -73,7 +73,8 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
             texto += " " + " ".join(h.get("name", "") for h in d.get("highlights") or [])
             social = bool(d.get("housingAssistance")) or perfil.eh_social(texto)
             pf = perfil.classificar(max(areas) if areas else None, perfil.suites(str(d.get("suites"))),
-                                    perfil.vagas(str(d.get("parking"))), perfil.tem_varanda(texto), social)
+                                    perfil.vagas(str(d.get("parking"))), perfil.tem_varanda(texto), social,
+                                    area_min=min(areas) if areas else None)
             # Só incorporação/construção (a página também lista arquitetos e paisagistas)
             empresas = [c["name"] for s in d.get("companySections") or []
                         if re.search(r"incorpora|constru", s.get("name") or "", re.I)

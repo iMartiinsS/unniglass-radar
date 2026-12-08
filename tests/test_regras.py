@@ -110,7 +110,8 @@ def test_regioes():
     assert regioes.regiao_de(con, "Brooklin Novo") == "Brooklin / Campo Belo"
     assert regioes.regiao_de(con, "Vila Clementino") == "Vila Mariana / Klabin"
     assert regioes.regiao_de(con, "Alto do Ipiranga") == "Ipiranga"
-    assert regioes.regiao_de(con, "Morumbi", None, "Jardim Guedala") == regioes.SEM_REGIAO
+    assert regioes.regiao_de(con, "Morumbi", None, "Jardim Guedala") == "Butantã"
+    assert regioes.regiao_de(con, "Jardim Guedala") == regioes.SEM_REGIAO
     regioes.renomear(con, "Butantã", "Butantã / Morumbi")
     regioes.adicionar_bairros(con, "Butantã / Morumbi", ["Morumbi"])
     assert regioes.regiao_de(con, "Morumbi") == "Butantã / Morumbi"
@@ -193,3 +194,52 @@ if __name__ == "__main__":
         if nome.startswith("test_") and inspect.isfunction(fn):
             fn()
             print("ok", nome)
+
+
+def test_torre_mista():
+    from radar import perfil
+    pf = perfil.classificar(132, area_min=22)
+    assert pf.padrao == "Alto" and "torre mista" in pf.obs
+    assert "torre mista" not in perfil.classificar(180, area_min=120).obs
+
+
+def test_emissao_certificado():
+    from datetime import date
+    from radar import confianca
+    hoje = date(2026, 12, 8)
+    r = confianca.avaliar([{"tipo": "prefeitura_ad", "sinal": "prefeitura_cc_emitido",
+                            "data_evento": "2026-10-01"}], hoje=hoje)
+    assert (r.fase, r.nivel, r.origem) == ("Entregando agora", "Alta", "Prefeitura")
+    assert r.data_emissao == "2026-10-01"
+    r = confianca.avaliar([{"tipo": "prefeitura_ad", "sinal": "prefeitura_cc_emitido",
+                            "data_evento": "2026-05-01"}], hoje=hoje)
+    assert r.fase == "Confirmar no local"   # emissão sozinha nunca vira "Entregue"
+
+
+def test_prioridade():
+    from datetime import date
+    from radar import prioridade
+    hoje = date(2026, 12, 8)
+    recente = prioridade.calcular("Confirmar no local", 45, "Alto", False, 120, data_prevista="2026-10-01", hoje=hoje)
+    antigo = prioridade.calcular("Confirmar no local", 45, "Alto", False, 120, data_prevista="2026-03-01", hoje=hoje)
+    bom = prioridade.calcular("Confirmar no local", 45, "Bom", False, 120, data_prevista="2026-10-01", hoje=hoje)
+    poucas = prioridade.calcular("Confirmar no local", 45, "Alto", False, 20, data_prevista="2026-10-01", hoje=hoje)
+    assert recente > antigo and recente > bom and recente > poucas
+    assert 0 <= prioridade.calcular(None, None, None, False, None, hoje=hoje) <= 100
+
+
+def test_regiao_automatica():
+    con = db.conectar(":memory:")
+    for nome, reg, lat, lng in [("A", "Butantã", -23.570, -46.710), ("B", "Moema / Ibirapuera", -23.600, -46.665),
+                                ("C", regioes.SEM_REGIAO, -23.575, -46.715)]:
+        con.execute("INSERT INTO predios (nome, regiao, lat, lng) VALUES (?,?,?,?)", (nome, reg, lat, lng))
+    regioes.atribuir_automaticas(con)
+    r = con.execute("SELECT regiao, regiao_auto FROM predios WHERE nome='C'").fetchone()
+    assert (r["regiao"], r["regiao_auto"]) == ("Butantã", 1)
+
+
+def test_nome_proprio_construtora():
+    from radar.fontes import construtora
+    assert construtora.tokens_proprios("Mirant Ibirapuera") == {"mirant"}
+    assert construtora.pagina_confere("Conheça o Mirant Ibirapuera, pronto para morar", "Mirant Ibirapuera")
+    assert not construtora.pagina_confere("Omni Ibirapuera pronto para morar", "Mirant Ibirapuera")

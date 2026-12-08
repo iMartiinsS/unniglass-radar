@@ -1,5 +1,5 @@
 """Exporta Excel (uma aba por região + "Todas") e CSV ("Todas"; separador ';' para o Excel BR).
-Só entram prédios Alto/Bom dentro da janela (ou já tocados pela equipe). Sem lat/lng: só endereço."""
+Ordem: prioridade de visita (maior primeiro). Só entram prédios Alto/Bom dentro da janela (ou já tocados pela equipe). Sem lat/lng: só endereço."""
 from __future__ import annotations
 
 import csv
@@ -12,9 +12,11 @@ import config
 from radar import regioes
 
 COLUNAS = {  # coluna do banco -> título na planilha
-    "id": "id", "regiao": "Região", "bairro": "Bairro", "nome": "Nome", "endereco": "Endereço",
+    "id": "id", "prioridade": "Prioridade de visita", "regiao": "Região", "regiao_auto_txt": "Região automática?",
+    "bairro": "Bairro", "nome": "Nome", "endereco": "Endereço",
     "construtora": "Construtora", "padrao_txt": "Padrão", "fase": "Fase", "confianca_nivel": "Confiança",
     "origem": "Origem da confirmação", "data_prevista": "Data prevista", "data_habitese": "Pedido de habite-se",
+    "data_emissao": "Emissão do certificado",
     "area_txt": "Metragem (m²)", "preco_txt": "Preço a partir de", "status_campo": "Status de campo",
     "obs_campo": "Obs. de campo", "motivo": "Motivo", "alerta": "Alerta", "padrao_obs": "Obs. do padrão",
     "unidades": "Unidades", "sql_lote": "SQL (IPTU)", "fontes": "Fontes", "atualizado_em": "Atualizado em",
@@ -42,11 +44,15 @@ def tabela(con, so_janela: bool = True) -> pd.DataFrame:
     df["preco_txt"] = df["preco_min"].map(lambda v: "" if pd.isna(v) else f"R$ {v:,.0f}".replace(",", "."))
     df["data_prevista"] = df["data_prevista"].map(lambda d: f"{d[5:7]}/{d[:4]}" if isinstance(d, str) and d else "")
     df["data_habitese"] = df["data_habitese"].map(_data_br)
+    df["data_emissao"] = df["data_emissao"].map(_data_br)
+    df["regiao_auto_txt"] = df["regiao_auto"].map(lambda a: "sim (bairro fora das regiões, revisar)" if a == 1 else "")
     df["fontes"] = df["fontes"].fillna("").str.replace(",", " | ")
     df["regiao"] = df["regiao"].fillna(regioes.SEM_REGIAO)
+    # Maior prioridade primeiro; empate: Alto antes de Bom, depois fase e confiança
+    df["_p"] = -df["prioridade"].fillna(0)
     df["_o"] = list(zip(df["padrao"].map({"Alto": 0, "Bom": 1}), df["fase"].map(_ORDEM_FASE).fillna(9),
                         -df["confianca"].fillna(0)))
-    df = df.sort_values(["_o", "regiao", "bairro"])
+    df = df.sort_values(["_p", "_o", "regiao", "bairro"])
     return df[list(COLUNAS)].rename(columns=COLUNAS)
 
 

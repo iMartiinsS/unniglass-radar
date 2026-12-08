@@ -76,6 +76,38 @@ def _urls_sitemap(url: str, profundidade: int = 0) -> list[str]:
     return locs
 
 
+_URLS: dict[str, list[str]] = {}
+
+
+def urls_da_construtora(cfg: dict) -> list[str]:
+    """Páginas do site: sitemap configurado, /sitemap.xml ou /sitemap_index.xml (WordPress/Yoast)."""
+    d = cfg["dominio"]
+    if d not in _URLS:
+        urls: list[str] = []
+        for sm in [cfg.get("sitemap"), f"https://{d}/sitemap.xml", f"https://{d}/sitemap_index.xml"]:
+            if not sm:
+                continue
+            try:
+                urls = _urls_sitemap(sm)
+            except Exception as e:  # noqa: BLE001  (403/500 do site: tenta o próximo)
+                log.info("sitemap %s: %s", sm, e)
+            if urls:
+                break
+        if len(urls) < 5:  # sem sitemap útil: links das páginas de listagem do próprio site
+            for lst in cfg.get("listagens") or [f"https://{d}/"]:
+                try:
+                    html = http.texto(lst, cache_horas=24)
+                except Exception as e:  # noqa: BLE001
+                    log.info("listagem %s: %s", lst, e)
+                    continue
+                for href in re.findall(r'href="([^"#?]+)"', html or ""):
+                    u = href if href.startswith("http") else f"https://{d}/{href.lstrip('/')}"
+                    if d.removeprefix("www.") in u and u not in urls:
+                        urls.append(u)
+        _URLS[d] = urls
+    return _URLS[d]
+
+
 def config_da_construtora(nome: str | None, so_aprovadas: bool = True) -> dict | None:
     """'Adolpho Lindenberg Construtora' -> config de 'Lindenberg' (todas as palavras da chave no nome)."""
     tokens = set(normalizar(nome).split())
@@ -90,21 +122,63 @@ def dominios(so_aprovadas: bool = False) -> set[str]:
             if c.get("aprovado") or not so_aprovadas}
 
 
+_GENERICAS = {"residence", "residences", "residencial", "edificio", "condominio", "home", "homes",
+              "park", "parque", "jardim", "jardins", "vila", "by", "the", "de", "do", "da", "dos", "das",
+              "e", "studio", "studios", "apartments", "apartamentos", "sao", "paulo", "sp", "alto", "novo",
+              "torre", "tower", "living", "life", "design", "club", "house", "houses", "garden", "towers"}
+
+
+def _tokens_bairro() -> set[str]:
+    b = {t for bs in config.REGIOES_INICIAIS.values() for x in bs for t in normalizar(x).split() if len(t) >= 4}
+    return (b | {"ibirapuera", "paulista", "klabin", "clementino", "madalena", "pinheiros", "moema"}) - {"vila", "alto", "jardim"}
+
+
+def tokens_proprios(nome: str) -> set[str]:
+    """Parte do nome que identifica o prédio: sem bairros (Ibirapuera, Moema...) e palavras genéricas.
+    'Mirant Ibirapuera' -> {'mirant'}; 'LIS Moema' -> {'lis'}."""
+    bairros = {t for bs in config.REGIOES_INICIAIS.values() for b in bs for t in normalizar(b).split()}
+    bairros |= {"ibirapuera", "paulista", "klabin", "clementino", "madalena", "pinheiros", "moema"}
+    return {t for t in normalizar(nome).split() if len(t) >= 3 and t not in bairros and t not in _GENERICAS}
+
+
 def achar_pagina(construtora: str, nome: str) -> str | None:
+    """Página do empreendimento no site oficial. A URL precisa conter a parte própria do nome
+    (o bairro sozinho não basta: 'Omni Ibirapuera' não é 'Mirant Ibirapuera')."""
     cfg = config_da_construtora(construtora)
     if not cfg or not nome:
         return None
-    sitemap = cfg.get("sitemap") or f"https://{cfg['dominio']}/sitemap.xml"
+    proprios = tokens_proprios(nome)
+    if not proprios:
+        return None
     alvo = slug(nome)
     melhor, nota = None, 0.0
-    for u in _urls_sitemap(sitemap):
+    for u in urls_da_construtora(cfg):
+        caminho = normalizar(u.split("://", 1)[-1].split("/", 1)[-1].replace("-", " ").replace("/", " ")
+                             .replace("_", " "))
+        if not all(t in caminho.split() for t in proprios):
+            continue
         ultimo = u.rstrip("/").rsplit("/", 1)[-1]
+        # 'mirant-vila-madalena' não é 'Mirant Ibirapuera': outro bairro no slug e sem o do nome
+        tb = _tokens_bairro()
+        do_nome = set(normalizar(nome).split()) & tb
+        do_slug = set(normalizar(ultimo.replace("-", " ")).split()) & tb
+        if do_nome and do_slug and not (do_slug & do_nome):
+            continue
         s = similaridade_nome(ultimo.replace("-", " "), nome)
         if alvo and alvo in u:
             s = max(s, 0.95)
-        if s > nota:
+        s = max(s, 0.8)  # todos os tokens próprios estão na URL
+        if "studio" in caminho and "studio" not in normalizar(nome):
+            s -= 0.3  # torre de studios irmã (ex.: LIS Moema Studios) não é o prédio
+        if s > nota or (s == nota and melhor and len(u) < len(melhor)):
             melhor, nota = u, s
-    return melhor if nota >= 0.75 else None
+    return melhor
+
+
+def pagina_confere(texto: str, nome: str) -> bool:
+    """O texto da página precisa citar a parte própria do nome do prédio."""
+    t = normalizar(texto)
+    return all(tok in t for tok in tokens_proprios(nome))
 
 
 def coletar(con, gravar) -> int:
@@ -121,7 +195,11 @@ def coletar(con, gravar) -> int:
             continue
         if not html:
             continue
-        s, trecho = classificar(texto_principal(html))
+        texto = texto_principal(html)
+        if not manual.get("url_construtora") and not pagina_confere(texto, p["nome"]):
+            log.info("construtora: %s não cita %r, ignorado", url, p["nome"])
+            continue
+        s, trecho = classificar(texto)
         if not s:
             continue
         f = gravar(con, "construtora", url, url=url, nome=p["nome"], construtora=p["construtora"],

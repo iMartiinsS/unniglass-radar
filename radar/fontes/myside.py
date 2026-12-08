@@ -132,7 +132,7 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
             if d.get("data_prevista") and d["data_prevista"][:4] not in anos_alvo:
                 continue
             pf = perfil.classificar(d.get("area_max"), d.get("suites"), d.get("vagas"), d.get("varanda"),
-                                    d.get("social", False))
+                                    d.get("social", False), area_min=d.get("area_min"))
             gravar(con, "myside", chave, url=it["url"], nome=d.get("nome"),
                    endereco=d.get("endereco"), bairro=d.get("bairro"),
                    lat=d.get("lat"), lng=d.get("lng"),
