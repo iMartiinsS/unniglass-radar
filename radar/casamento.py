@@ -90,28 +90,59 @@ def _escolher(fontes: list[dict], campo: str):
     return None
 
 
-def consolidar(con, hoje: date | None = None) -> None:
+_ORDEM_PADRAO = {"Alto": 3, "Bom": 2, "Baixo": 1}
+
+
+def _padrao(fontes: list[dict]) -> tuple[str | None, bool, str]:
+    """Metragem real (portal/planilha) vence a estimativa da Prefeitura."""
+    reais = [f for f in fontes if f.get("padrao") and not f.get("padrao_estimado")]
+    est = [f for f in fontes if f.get("padrao") and f.get("padrao_estimado")]
+    for grupo, estimado in ((reais, False), (est, True)):
+        if grupo:
+            f = max(grupo, key=lambda x: _ORDEM_PADRAO.get(x["padrao"], 0))
+            return f["padrao"], estimado, f.get("padrao_obs") or ""
+    return None, False, ""
+
+
+def consolidar(con, hoje: date | None = None, geocodificar: bool = True) -> None:
     """Recalcula os campos de cada prédio a partir das fontes. Não toca nos campos de campo."""
+    from radar import regioes
+    from radar.fontes import nominatim
+    mapa_regioes = regioes.listar(con)
     for p in [dict(r) for r in con.execute("SELECT * FROM predios")]:
         fontes = [dict(r) for r in con.execute("SELECT * FROM fontes WHERE predio_id=?", (p["id"],))]
         if not fontes:
             continue
         manual = json.loads(p["manual_json"] or "{}")
-        v = {c: _escolher(fontes, c) for c in ("nome", "endereco", "bairro", "construtora", "sql_lote",
+        v = {c: _escolher(fontes, c) for c in ("nome", "endereco", "construtora", "sql_lote",
                                                "unidades", "data_prevista")}
         # Coordenadas: portal/planilha (ponto do prédio) antes do centro do lote
         v["lat"], v["lng"] = next(((f["lat"], f["lng"]) for t in _PRIORIDADE for f in fontes
                                    if f["tipo"] == t and f.get("lat")), (None, None))
-        areas = [a for f in fontes for a in (f.get("area_min"), f.get("area_max")) if a]
+        areas = [a for f in fontes if not f.get("padrao_estimado")
+                 for a in (f.get("area_min"), f.get("area_max")) if a]
         precos = [a for f in fontes for a in (f.get("preco_min"), f.get("preco_max")) if a]
         v.update(area_min=min(areas) if areas else None, area_max=max(areas) if areas else None,
                  preco_min=min(precos) if precos else None, preco_max=max(precos) if precos else None)
+        v["padrao"], v["padrao_estimado"], v["padrao_obs"] = _padrao(fontes)
+        # Bairro e distrito pelo endereço real (Nominatim); bairro do portal como reserva
+        bairro_portal = _escolher(fontes, "bairro")
+        osm = nominatim._reverso(v["lat"], v["lng"]) if geocodificar else {}
+        v["bairro"] = (osm.get("suburb") or osm.get("neighbourhood") or osm.get("quarter")
+                       or bairro_portal)
+        v["distrito"] = osm.get("city_district")
         v.update({k: val for k, val in manual.items() if k in v})
-        r = confianca.avaliar(fontes, bool(p["campo_confirmou_entrega"]), hoje, v["data_prevista"])
+        v["regiao"] = manual.get("regiao") or regioes.regiao_de(mapa_regioes, v["bairro"], v["distrito"],
+                                                                bairro_portal)
+        r = confianca.avaliar(fontes, p["fase_campo"], hoje, v["data_prevista"], p["alerta"])
+        na_janela = r.na_janela or p["status_campo"] != "A visitar" or bool(p["fase_campo"])
         con.execute(
-            "UPDATE predios SET nome=?, endereco=?, bairro=?, construtora=?, sql_lote=?, unidades=?, "
-            "data_prevista=?, lat=?, lng=?, area_min=?, area_max=?, preco_min=?, preco_max=?, fase=?, "
-            "confianca=?, motivo=?, na_janela=?, atualizado_em=? WHERE id=?",
-            (v["nome"], v["endereco"], v["bairro"], v["construtora"], v["sql_lote"], v["unidades"],
-             v["data_prevista"], v["lat"], v["lng"], v["area_min"], v["area_max"], v["preco_min"],
-             v["preco_max"], r.fase, r.confianca, r.motivo, int(r.na_janela), agora(), p["id"]))
+            "UPDATE predios SET nome=?, endereco=?, bairro=?, distrito=?, regiao=?, construtora=?, sql_lote=?, "
+            "unidades=?, data_prevista=?, data_habitese=?, lat=?, lng=?, area_min=?, area_max=?, preco_min=?, "
+            "preco_max=?, padrao=?, padrao_estimado=?, padrao_obs=?, fase=?, confianca=?, confianca_nivel=?, "
+            "origem=?, motivo=?, na_janela=?, atualizado_em=? WHERE id=?",
+            (v["nome"], v["endereco"], v["bairro"], v["distrito"], v["regiao"], v["construtora"], v["sql_lote"],
+             v["unidades"], v["data_prevista"], r.data_habitese, v["lat"], v["lng"], v["area_min"],
+             v["area_max"], v["preco_min"], v["preco_max"], v["padrao"], int(v["padrao_estimado"]),
+             v["padrao_obs"], r.fase, r.confianca, r.nivel, r.origem, r.motivo, int(na_janela), agora(),
+             p["id"]))

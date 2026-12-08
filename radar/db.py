@@ -1,4 +1,4 @@
-"""Banco SQLite. O esquema usa SQL comum para migrar ao Postgres/Supabase na Fase 2."""
+"""Banco SQLite. O esquema usa SQL comum para migrar ao Postgres/Supabase depois."""
 from __future__ import annotations
 
 import json
@@ -9,13 +9,29 @@ import config
 
 FASES = ("Entregue", "Entregando agora", "Em obras", "Confirmar no local")
 STATUS_CAMPO = ("A visitar", "Panfletado", "Falou com zelador", "Contato do síndico", "Sem acesso")
+STATUS_VISITA = ("Panfletado", "Falou com zelador", "Contato do síndico")
+FASES_CAMPO = ("Entregue", "Em obras")   # o que a equipe pode confirmar na rua
+ORIGENS = ("equipe", "construtora", "Prefeitura", "portal")
 
 ESQUEMA = """
+CREATE TABLE IF NOT EXISTS regioes (
+    id      INTEGER PRIMARY KEY,
+    nome    TEXT UNIQUE NOT NULL,
+    poligono_json TEXT              -- opcional (desenho livre no mapa, Fase 2)
+);
+CREATE TABLE IF NOT EXISTS regiao_bairros (
+    regiao_id INTEGER REFERENCES regioes(id) ON DELETE CASCADE,
+    bairro    TEXT NOT NULL,
+    PRIMARY KEY (regiao_id, bairro)
+);
+
 CREATE TABLE IF NOT EXISTS predios (
     id              INTEGER PRIMARY KEY,
     nome            TEXT,
     endereco        TEXT,
     bairro          TEXT,
+    distrito        TEXT,
+    regiao          TEXT,
     lat             REAL,
     lng             REAL,
     construtora     TEXT,
@@ -23,20 +39,26 @@ CREATE TABLE IF NOT EXISTS predios (
     area_max        REAL,
     preco_min       REAL,
     preco_max       REAL,
+    padrao          TEXT,          -- Alto / Bom / Baixo
+    padrao_estimado INTEGER DEFAULT 0,
+    padrao_obs      TEXT,
     data_prevista   TEXT,          -- AAAA-MM-DD (dia 01 quando só há mês)
-    sql_lote        TEXT,          -- número do contribuinte (SQL/IPTU) quando conhecido
+    data_habitese   TEXT,          -- data do pedido de habite-se na Prefeitura
+    sql_lote        TEXT,
     unidades        INTEGER,
     fase            TEXT,
-    confianca       INTEGER,       -- 0 a 100
-    motivo          TEXT,          -- por que essa fase/confiança
+    confianca       INTEGER,       -- 0 a 100 (interno)
+    confianca_nivel TEXT,          -- Alta / Média / Baixa
+    origem          TEXT,          -- equipe / construtora / Prefeitura / portal
+    motivo          TEXT,
     na_janela       INTEGER DEFAULT 0,
     -- Campo (equipe na rua). O script nunca sobrescreve estes campos.
     status_campo    TEXT DEFAULT 'A visitar',
+    fase_campo      TEXT,          -- Entregue / Em obras, visto pela equipe
     obs_campo       TEXT,
-    campo_confirmou_entrega INTEGER DEFAULT 0,
+    alerta          TEXT,          -- ex.: avaliação no Google falando de obra
     campo_atualizado_em TEXT,
-    -- Correções manuais que o script deve respeitar (JSON: {"nome": "...", "data_prevista": "..."})
-    manual_json     TEXT,
+    manual_json     TEXT,          -- correções manuais: {"nome": "...", "url_construtora": "..."}
     criado_em       TEXT,
     atualizado_em   TEXT
 );
@@ -44,8 +66,8 @@ CREATE TABLE IF NOT EXISTS predios (
 CREATE TABLE IF NOT EXISTS fontes (
     id              INTEGER PRIMARY KEY,
     predio_id       INTEGER REFERENCES predios(id),
-    tipo            TEXT NOT NULL,  -- myside, aptovc, prefeitura_ad, construtora, planilha
-    chave           TEXT NOT NULL,  -- id estável dentro da fonte
+    tipo            TEXT NOT NULL,  -- myside, aptovc, prefeitura_ad, construtora, planilha, google
+    chave           TEXT NOT NULL,
     url             TEXT,
     nome            TEXT,
     endereco        TEXT,
@@ -57,9 +79,13 @@ CREATE TABLE IF NOT EXISTS fontes (
     area_max        REAL,
     preco_min       REAL,
     preco_max       REAL,
+    padrao          TEXT,
+    padrao_estimado INTEGER DEFAULT 0,
+    padrao_obs      TEXT,
     data_prevista   TEXT,
+    data_evento     TEXT,           -- ex.: data do pedido de habite-se
     sinal           TEXT,           -- ver radar/confianca.py
-    detalhe         TEXT,           -- trecho/explicação da evidência
+    detalhe         TEXT,
     sql_lote        TEXT,
     unidades        INTEGER,
     poligono_json   TEXT,
@@ -74,8 +100,8 @@ CREATE TABLE IF NOT EXISTS historico_campo (
     id          INTEGER PRIMARY KEY,
     predio_id   INTEGER REFERENCES predios(id),
     status      TEXT,
+    fase_campo  TEXT,
     obs         TEXT,
-    confirmou_entrega INTEGER,
     quem        TEXT,
     em          TEXT
 );
@@ -89,8 +115,9 @@ CREATE TABLE IF NOT EXISTS execucoes (
 """
 
 CAMPOS_FONTE = ("url", "nome", "endereco", "bairro", "lat", "lng", "construtora", "area_min",
-                "area_max", "preco_min", "preco_max", "data_prevista", "sinal", "detalhe",
-                "sql_lote", "unidades", "poligono_json", "dados_json")
+                "area_max", "preco_min", "preco_max", "padrao", "padrao_estimado", "padrao_obs",
+                "data_prevista", "data_evento", "sinal", "detalhe", "sql_lote", "unidades",
+                "poligono_json", "dados_json")
 
 
 def agora() -> str:
@@ -105,16 +132,22 @@ def conectar(caminho=None) -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(ESQUEMA)
+    if not con.execute("SELECT 1 FROM regioes LIMIT 1").fetchone():
+        for nome, bairros in config.REGIOES_INICIAIS.items():
+            rid = con.execute("INSERT INTO regioes (nome) VALUES (?)", (nome,)).lastrowid
+            con.executemany("INSERT INTO regiao_bairros VALUES (?, ?)", [(rid, b) for b in bairros])
+        con.commit()
     return con
 
 
 def gravar_fonte(con: sqlite3.Connection, tipo: str, chave: str, **dados) -> int:
     """Insere ou atualiza um registro de fonte. Mantém o vínculo com o prédio já casado."""
-    if isinstance(dados.get("poligono_json"), (list, dict)):
-        dados["poligono_json"] = json.dumps(dados["poligono_json"])
-    if isinstance(dados.get("dados_json"), (list, dict)):
-        dados["dados_json"] = json.dumps(dados["dados_json"], ensure_ascii=False, default=str)
+    for k in ("poligono_json", "dados_json"):
+        if isinstance(dados.get(k), (list, dict)):
+            dados[k] = json.dumps(dados[k], ensure_ascii=False, default=str)
     valores = {c: dados.get(c) for c in CAMPOS_FONTE}
+    if isinstance(valores["padrao_estimado"], bool):
+        valores["padrao_estimado"] = int(valores["padrao_estimado"])
     t = agora()
     row = con.execute("SELECT id FROM fontes WHERE tipo=? AND chave=?", (tipo, chave)).fetchone()
     if row:
@@ -131,21 +164,20 @@ def gravar_fonte(con: sqlite3.Connection, tipo: str, chave: str, **dados) -> int
 
 
 def registrar_campo(con, predio_id: int, status: str | None = None, obs: str | None = None,
-                    confirmou_entrega: bool | None = None, quem: str = "") -> None:
-    """Atualização vinda da rua (hoje pela linha de comando; na Fase 2, pelo app)."""
+                    fase_campo: str | None = None, alerta: str | None = None, quem: str = "") -> None:
+    """Atualização vinda da rua (linha de comando hoje; app na Fase 2). Vale mais que qualquer portal."""
     if status and status not in STATUS_CAMPO:
         raise ValueError(f"status inválido: {status}. Use um de {STATUS_CAMPO}")
-    t = agora()
+    if fase_campo and fase_campo not in FASES_CAMPO:
+        raise ValueError(f"fase de campo inválida: {fase_campo}. Use {FASES_CAMPO}")
     p = con.execute("SELECT * FROM predios WHERE id=?", (predio_id,)).fetchone()
     if not p:
         raise ValueError(f"prédio {predio_id} não existe")
+    t = agora()
     con.execute(
-        "UPDATE predios SET status_campo=?, obs_campo=?, campo_confirmou_entrega=?, "
-        "campo_atualizado_em=? WHERE id=?",
+        "UPDATE predios SET status_campo=?, obs_campo=?, fase_campo=?, alerta=?, campo_atualizado_em=? "
+        "WHERE id=?",
         (status or p["status_campo"], obs if obs is not None else p["obs_campo"],
-         int(confirmou_entrega) if confirmou_entrega is not None else p["campo_confirmou_entrega"],
-         t, predio_id))
-    con.execute("INSERT INTO historico_campo (predio_id, status, obs, confirmou_entrega, quem, em) "
-                "VALUES (?,?,?,?,?,?)",
-                (predio_id, status, obs, None if confirmou_entrega is None else int(confirmou_entrega),
-                 quem, t))
+         fase_campo or p["fase_campo"], alerta if alerta is not None else p["alerta"], t, predio_id))
+    con.execute("INSERT INTO historico_campo (predio_id, status, fase_campo, obs, quem, em) "
+                "VALUES (?,?,?,?,?,?)", (predio_id, status, fase_campo, obs or alerta, quem, t))

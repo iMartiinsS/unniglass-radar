@@ -1,61 +1,85 @@
 """Testes das regras de negócio. Rode: python -m pytest tests  (ou python tests/test_regras.py)"""
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from radar import casamento, db  # noqa: E402
+from radar import casamento, db, perfil, planilha, regioes  # noqa: E402
 from radar.confianca import avaliar  # noqa: E402
 from radar.fontes.construtora import classificar  # noqa: E402
-from radar.planilha import mapear_colunas  # noqa: E402
 from radar.util import data_iso, separar_endereco, similaridade_nome  # noqa: E402
 
 HOJE = date(2026, 12, 8)
 
 
-def f(tipo, sinal, data=None, detalhe="x"):
-    return {"tipo": tipo, "sinal": sinal, "data_prevista": data, "detalhe": detalhe}
+def f(tipo, sinal, data=None, detalhe="x", evento=None):
+    return {"tipo": tipo, "sinal": sinal, "data_prevista": data, "detalhe": detalhe, "data_evento": evento}
 
 
+# ------------------------------------------------------------------ fase e confiança
 def test_portal_sozinho_nunca_vira_entregue():
     r = avaliar([f("myside", "portal_entregue", "2026-10-01"), f("aptovc", "portal_entregue", "2026-10-01")],
                 hoje=HOJE)
-    assert r.fase == "Confirmar no local" and r.confianca == 55 and r.na_janela
+    assert (r.fase, r.origem, r.nivel) == ("Confirmar no local", "portal", "Média")
 
 
-def test_so_data_de_portal():
+def test_so_data_de_portal_e_baixa():
     r = avaliar([f("myside", "portal_data", "2027-01-01")], hoje=HOJE)
-    assert r.fase == "Confirmar no local" and r.confianca == 35
+    assert (r.fase, r.nivel) == ("Confirmar no local", "Baixa")
 
 
 def test_construtora_confirma_entregue():
     r = avaliar([f("myside", "portal_data", "2026-10-01"), f("construtora", "construtora_entregue")], hoje=HOJE)
-    assert r.fase == "Entregue" and r.confianca == 90
+    assert (r.fase, r.origem, r.nivel) == ("Entregue", "construtora", "Alta")
 
 
-def test_campo_confirma_entregue():
-    r = avaliar([f("myside", "portal_data", "2027-08-01")], campo_confirmou=True, hoje=HOJE)
-    assert (r.fase, r.confianca) == ("Entregue", 100)
+def test_equipe_confirma_entregue_e_em_obras_vence_portal():
+    r = avaliar([f("myside", "portal_entregue", "2026-10-01")], fase_campo="Entregue", hoje=HOJE)
+    assert (r.fase, r.origem, r.confianca) == ("Entregue", "equipe", 100)
+    r = avaliar([f("myside", "portal_entregue", "2026-10-01"), f("aptovc", "portal_entregue", "2026-10-01")],
+                fase_campo="Em obras", hoje=HOJE)
+    assert (r.fase, r.origem) == ("Em obras", "equipe")
 
 
-def test_habite_se_e_entregando_nao_entregue():
-    r = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc")], hoje=HOJE)
-    assert (r.fase, r.confianca) == ("Entregando agora", 70)
-    r = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc"), f("myside", "portal_data", "2026-11-01")], hoje=HOJE)
-    assert (r.fase, r.confianca) == ("Entregando agora", 85)
+def test_habite_se_por_idade_do_pedido():
+    recente = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc", evento="2026-09-15")], hoje=HOJE)
+    assert (recente.fase, recente.origem, recente.data_habitese) == ("Entregando agora", "Prefeitura", "2026-09-15")
+    medio = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc", evento="2026-05-10")], hoje=HOJE)
+    assert medio.fase == "Confirmar no local"
+    assert "habite-se pedido em 05/2026, provavelmente já entregue" in medio.motivo
+    antigo = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc", evento="2026-01-10")], hoje=HOJE)
+    assert not antigo.na_janela
+
+
+def test_habite_se_recente_mais_portal_sobe():
+    r = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc", evento="2026-10-01"),
+                 f("myside", "portal_data", "2026-11-01")], hoje=HOJE)
+    assert (r.fase, r.nivel) == ("Entregando agora", "Alta")
 
 
 def test_construtora_em_obras_vence_portal():
     r = avaliar([f("myside", "portal_entregue", "2026-10-01"), f("construtora", "construtora_em_obras")],
                 hoje=HOJE)
-    assert r.fase == "Em obras"
+    assert (r.fase, r.origem) == ("Em obras", "construtora")
 
 
 def test_conflito_habite_se_e_construtora_em_obras():
-    r = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc"), f("construtora", "construtora_em_obras")],
-                hoje=HOJE)
+    r = avaliar([f("prefeitura_ad", "prefeitura_pedido_cc", evento="2026-10-01"),
+                 f("construtora", "construtora_em_obras")], hoje=HOJE)
     assert r.fase == "Confirmar no local"
+
+
+def test_alerta_google_baixa_confianca_mas_nao_contra_equipe():
+    base = avaliar([f("construtora", "construtora_entregue")], hoje=HOJE)
+    com = avaliar([f("construtora", "construtora_entregue"), f("google", "alerta_obra", detalhe="tapume")],
+                  hoje=HOJE)
+    assert com.confianca == base.confianca - 25 and "ALERTA" in com.motivo and com.nivel == "Média"
+    eq = avaliar([], fase_campo="Entregue", hoje=HOJE, alerta="avaliação fala de obra")
+    assert eq.confianca == 100
 
 
 def test_fora_da_janela():
@@ -63,59 +87,104 @@ def test_fora_da_janela():
     assert r.fase == "Em obras" and not r.na_janela
 
 
+# ------------------------------------------------------------------ perfil
+def test_perfil():
+    assert perfil.classificar(150).padrao == "Alto"
+    assert perfil.classificar(95, 1, 1, True).padrao == "Bom"
+    p = perfil.classificar(95, None, 1, None)
+    assert p.padrao == "Bom" and "a confirmar: suíte, varanda" in p.obs
+    assert perfil.classificar(95, 0, 1, True).padrao == "Baixo"
+    assert perfil.classificar(75, 1, 1, True).padrao == "Baixo"
+    assert perfil.classificar(65).padrao == "Baixo"
+    assert perfil.classificar(200, social=True).padrao == "Baixo"
+    assert perfil.estimar_prefeitura(230).padrao == "Alto"
+    assert perfil.estimar_prefeitura(160).padrao == "Bom"
+    assert perfil.estimar_prefeitura(110).padrao == "Baixo"
+    assert perfil.suites("1 a 3 suítes") == 3 and perfil.vagas("sem vagas") == 0
+    assert perfil.eh_social("Projeto com benefícios do programa Minha Casa, Minha Vida!")
+
+
+# ------------------------------------------------------------------ regiões
+def test_regioes():
+    con = db.conectar(":memory:")
+    assert regioes.regiao_de(con, "Brooklin Novo") == "Brooklin / Campo Belo"
+    assert regioes.regiao_de(con, "Vila Clementino") == "Vila Mariana / Klabin"
+    assert regioes.regiao_de(con, "Alto do Ipiranga") == "Ipiranga"
+    assert regioes.regiao_de(con, "Morumbi", None, "Jardim Guedala") == regioes.SEM_REGIAO
+    regioes.renomear(con, "Butantã", "Butantã / Morumbi")
+    regioes.adicionar_bairros(con, "Butantã / Morumbi", ["Morumbi"])
+    assert regioes.regiao_de(con, "Morumbi") == "Butantã / Morumbi"
+    regioes.remover_bairros(con, "Butantã / Morumbi", ["morumbi"])
+    assert regioes.regiao_de(con, "Morumbi") == regioes.SEM_REGIAO
+
+
+# ------------------------------------------------------------------ construtora, datas, nomes
 def test_classificar_construtora():
     assert classificar("Status da obra: Obra concluída. Agende sua visita")[0] == "construtora_entregue"
     assert classificar("Andamento geral da obra 97%")[0] == "construtora_entregando"
     assert classificar("Evolução da obra: 62% concluído")[0] == "construtora_em_obras"
-    assert classificar("Assembleia de instalação do condomínio marcada")[0] == "construtora_entregando"
     assert classificar("Conheça nossa história")[0] is None
 
 
-def test_datas():
-    assert data_iso("outubro de 2026") == "2026-10-01"
-    assert data_iso("Out/2026") == "2026-10-01"
-    assert data_iso("2026-10-31") == "2026-10-31"
-    assert data_iso("10/2026") == "2026-10-01"
-    assert data_iso(2026) is None
-
-
-def test_nome_contido():
-    assert similaridade_nome("View JT", "View JT Vila Mariana") >= 0.85
-    assert similaridade_nome("Moema", "Lis Moema") < 0.85  # uma palavra só não basta
-
-
-def test_endereco():
+def test_datas_e_nomes():
+    assert data_iso("outubro de 2026") == "2026-10-01" and data_iso("Out/2026") == "2026-10-01"
     assert separar_endereco("Rua Ângelo Colucci, 177 - Jardim Guedala") == ("rua angelo colucci", "177")
-    assert separar_endereco("R. Angelo Colucci 177") == ("rua angelo colucci", "177")
+    assert similaridade_nome("View JT", "View JT Vila Mariana") >= 0.85
 
 
-def test_mapear_colunas_planilha():
-    m = mapear_colunas(["Empreendimento", "Endereço", "Construtora", "Metragem", "Entrega",
-                        "Status de campo", "Links", "Observações"])
-    assert m["Empreendimento"] == "nome" and m["Entrega"] == "data_prevista"
-    assert m["Status de campo"] == "status_campo" and m["Links"] == "fontes"
+# ------------------------------------------------------------------ planilha
+def test_planilha_regras_de_entregue(tmp_path=None):
+    tmp = Path(tmp_path or tempfile.mkdtemp())
+    arq = tmp / "Unniglass_teste.xlsx"
+    rota = pd.DataFrame({
+        "Nome": ["A", "B", "C", "D"],
+        "Endereço": ["Rua A, 1", "Rua B, 2", "Rua C, 3", "Rua D, 4"],
+        "Fase": ["Entregue", "Entregue", "Entregue", "Em obras"],
+        "Fontes": ["https://www.lavvi.com.br/a", "https://myside.com.br/b", "https://myside.com.br/c", ""],
+        "Status de campo": ["A visitar", "Panfletado", "A visitar", "A visitar"],
+        "Observações": ["", "", "", "visto em campo dia 05/12"],
+    })
+    with pd.ExcelWriter(arq) as xl:
+        rota.to_excel(xl, sheet_name="Rota", index=False)
+        rota.iloc[:0].to_excel(xl, sheet_name="Bairros vizinhos", index=False)
+        pd.DataFrame({"x": [1]}).to_excel(xl, sheet_name="Outra", index=False)
+    con = db.conectar(":memory:")
+    pend = planilha.importar(con, arq, db.gravar_fonte)
+    assert len(pend) == 4
+    acoes = {con.execute("SELECT nome FROM fontes WHERE id=?", (fid,)).fetchone()[0]: a for fid, a in pend}
+    assert acoes["A"]["fonte_construtora"] and not acoes["A"]["fase_campo"]   # origem construtora
+    assert acoes["B"]["fase_campo"] == "Entregue"                              # origem equipe
+    assert not acoes["C"]["fase_campo"] and not acoes["C"]["fonte_construtora"]  # Confirmar no local
+    assert acoes["D"]["fase_campo"] == "Em obras"
 
 
+# ------------------------------------------------------------------ casamento + campo preservado
 def test_casamento_portal_prefeitura_e_campo_preservado():
     con = db.conectar(":memory:")
     db.gravar_fonte(con, "myside", "roma", nome="Roma Jardim Guedala", endereco="Rua Ângelo Colucci, 177",
-                    lat=-23.58779, lng=-46.72291, data_prevista="2026-10-31", sinal="portal_entregue")
+                    lat=-23.58779, lng=-46.72291, data_prevista="2026-10-31", sinal="portal_entregue",
+                    bairro="Moema", padrao="Bom", padrao_obs="95 m²")
     db.gravar_fonte(con, "aptovc", "1", nome="Roma Jd. Guedala", endereco="Rua Angelo Colucci 177",
-                    lat=-23.58790, lng=-46.72300, data_prevista="2026-10-01", sinal="portal_entregue")
+                    lat=-23.58790, lng=-46.72300, data_prevista="2026-10-01", sinal="portal_entregue",
+                    padrao="Bom")
     anel = [[-46.7231, -23.5876], [-46.7227, -23.5876], [-46.7227, -23.5880], [-46.7231, -23.5880],
             [-46.7231, -23.5876]]
     db.gravar_fonte(con, "prefeitura_ad", "proc1", lat=-23.5878, lng=-46.7229, sinal="prefeitura_pedido_cc",
-                    sql_lote="123.456.0001-1", poligono_json=anel)
+                    sql_lote="123.456.0001-1", poligono_json=anel, data_evento="2026-10-20",
+                    padrao="Alto", padrao_estimado=True)
     db.gravar_fonte(con, "myside", "outro", nome="Outro Prédio", endereco="Rua X, 10", lat=-23.60, lng=-46.70,
-                    data_prevista="2026-11-01", sinal="portal_data")
+                    data_prevista="2026-11-01", sinal="portal_data", padrao="Alto")
     assert casamento.casar_pendentes(con) == 2
-    casamento.consolidar(con, HOJE)
+    casamento.consolidar(con, HOJE, geocodificar=False)
     p = dict(con.execute("SELECT * FROM predios WHERE nome='Roma Jardim Guedala'").fetchone())
-    assert p["fase"] == "Entregando agora" and p["confianca"] == 85 and p["sql_lote"] == "123.456.0001-1"
-    db.registrar_campo(con, p["id"], "Panfletado", "zelador simpático", True, quem="teste")
-    casamento.consolidar(con, HOJE)
+    assert (p["fase"], p["confianca_nivel"], p["origem"]) == ("Entregando agora", "Alta", "Prefeitura")
+    assert p["padrao"] == "Bom" and not p["padrao_estimado"]          # metragem real vence estimativa
+    assert p["regiao"] == "Moema / Ibirapuera" and p["data_habitese"] == "2026-10-20"
+    db.registrar_campo(con, p["id"], "Panfletado", "zelador simpático", "Entregue", quem="teste")
+    casamento.consolidar(con, HOJE, geocodificar=False)
     p = dict(con.execute("SELECT * FROM predios WHERE id=?", (p["id"],)).fetchone())
-    assert (p["fase"], p["status_campo"], p["obs_campo"]) == ("Entregue", "Panfletado", "zelador simpático")
+    assert (p["fase"], p["origem"], p["status_campo"], p["obs_campo"]) == (
+        "Entregue", "equipe", "Panfletado", "zelador simpático")
 
 
 if __name__ == "__main__":

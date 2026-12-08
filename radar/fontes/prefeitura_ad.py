@@ -19,6 +19,7 @@ import pandas as pd
 
 import config
 from radar import http
+from radar import perfil
 from radar.fontes import geosampa, nominatim
 from radar.util import normalizar, somar_meses
 
@@ -70,9 +71,12 @@ def _num(v) -> float | None:
         return None
 
 
-def pedidos_alto_padrao(hoje: date | None = None) -> pd.DataFrame:
+def pedidos_residenciais(hoje: date | None = None) -> pd.DataFrame:
+    """Pedidos de habite-se de prédios residenciais verticais nos últimos 9 meses.
+    Guarda também os de padrão estimado baixo: se um portal casar com o mesmo lote, a metragem
+    real do portal decide; sozinhos eles ficam fora das listas."""
     hoje = hoje or date.today()
-    desde = somar_meses(hoje, -(config.MESES_ATRAS + 6))  # +6: o pedido antecede a entrega
+    desde = somar_meses(hoje, -config.HABITESE_JANELA_MESES)
     tabelas = []
     for r in recursos_recentes():
         try:
@@ -92,18 +96,19 @@ def pedidos_alto_padrao(hoje: date | None = None) -> pd.DataFrame:
     df["area_c"] = df["area_construir"].map(_num)
     df = df[(df["unid"] >= config.UNIDADES_MINIMAS)]
     df["m2_por_unidade"] = df["area_c"] / df["unid"]
-    df = df[df["m2_por_unidade"] >= config.AREA_CONSTRUIDA_POR_UNIDADE_MIN]
-    return df.drop_duplicates("processo")
+    return df[df["m2_por_unidade"].notna()].drop_duplicates("processo")
 
 
 def coletar(con, gravar, hoje: date | None = None) -> int:
-    df = pedidos_alto_padrao(hoje)
-    log.info("Prefeitura: %d pedidos de habite-se residenciais de alto padrão", len(df))
+    df = pedidos_residenciais(hoje)
+    log.info("Prefeitura: %d pedidos de habite-se residenciais (R2v) nos últimos %d meses",
+             len(df), config.HABITESE_JANELA_MESES)
     n = 0
     for _, r in df.iterrows():
         lt = geosampa.lote(r["sql"]) or {}
         interessado = r.get("interessado") if isinstance(r.get("interessado"), str) else None
         m2 = round(r["m2_por_unidade"])
+        pf = perfil.estimar_prefeitura(r["m2_por_unidade"])
         gravar(con, "prefeitura_ad", r["processo"],
                url="https://dados.prefeitura.sp.gov.br/dataset/ad",
                nome=None, endereco=lt.get("endereco") or (r.get("endereco") if isinstance(r.get("endereco"), str) else None)
@@ -112,11 +117,12 @@ def coletar(con, gravar, hoje: date | None = None) -> int:
                or next((r.get(c) for c in ("distrito", "subprefeitura") if isinstance(r.get(c), str)), None),
                lat=lt.get("lat"), lng=lt.get("lng"), construtora=interessado,
                sinal="prefeitura_pedido_cc",
-               detalhe=(f"Pedido de Certificado de Conclusão autuado em {r['data']} "
+               detalhe=(f"Pedido de habite-se em {r['data'].strftime('%d/%m/%Y')} "
                         f"(processo {r['processo']}, {int(r['unid'])} unid., "
                         f"{int(r['area_c'])} m² construídos ≈ {m2} m²/unid.)"
                         + ("" if lt.get("preciso", True) else " · localização aproximada (quadra)")),
                sql_lote=r["sql"], unidades=int(r["unid"]), poligono_json=lt.get("poligono"),
+               padrao=pf.padrao, padrao_estimado=True, padrao_obs=pf.obs, data_evento=str(r["data"]),
                dados_json={"processo": r["processo"], "data_autuacao": str(r["data"]),
                            "subprefeitura": r.get("subprefeitura"), "subcategoria": r.get("subcategoria"),
                            "pavimentos": r.get("pavimentos"), "extrato": r.get("_fonte"),

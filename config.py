@@ -1,4 +1,4 @@
-"""Configuração do radar. Ajuste aqui bairros, janela de datas e limites."""
+"""Configuração do radar. Ajuste aqui janela de datas, perfil, regiões iniciais e construtoras."""
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
@@ -6,46 +6,84 @@ DADOS = RAIZ / "dados"
 CACHE = DADOS / "cache"
 BANCO = DADOS / "radar.sqlite"
 EXPORT_CSV = DADOS / "predios.csv"
+EXPORT_XLSX = DADOS / "predios.xlsx"
 
-# Janela de interesse, em meses, em relação a hoje
-MESES_ATRAS = 6
-MESES_FRENTE = 3
+# ---------------------------------------------------------------- janela
+MESES_ATRAS = 6          # entregas dos últimos 6 meses
+MESES_FRENTE = 3         # e dos próximos 3
 
-# Metragem mínima da maior planta do prédio (m² privativos)
-AREA_MINIMA_M2 = 100
-# Para registros só da Prefeitura (sem metragem de planta): área construída total / unidades.
-# A área construída inclui áreas comuns e garagem (~1,5 a 2x a privativa), então 150 ≈ 100 m² privativos.
-AREA_CONSTRUIDA_POR_UNIDADE_MIN = 150
-# Ignora prédios pequenos (sobrados, R2h)
-UNIDADES_MINIMAS = 8
+# Pedido de habite-se (Certificado de Conclusão) na Prefeitura
+HABITESE_ENTREGANDO_MESES = 4   # pedido há até 4 meses  -> "Entregando agora"
+HABITESE_JANELA_MESES = 9       # entre 4 e 9 meses       -> "Confirmar no local"; mais antigo -> fora
 
-# Bairros de alto padrão (slug igual ao usado em apto.vc e MySide)
-BAIRROS = [
-    "jardim-paulista", "jardim-europa", "jardim-america", "cerqueira-cesar", "itaim-bibi",
-    "vila-nova-conceicao", "vila-olimpia", "moema", "ibirapuera", "paraiso", "vila-mariana",
-    "chacara-klabin", "aclimacao", "pinheiros", "alto-de-pinheiros", "vila-madalena",
-    "perdizes", "pompeia", "higienopolis", "brooklin", "campo-belo", "chacara-santo-antonio",
-    "santo-amaro", "morumbi", "panamby", "real-parque", "vila-leopoldina", "tatuape",
-    "jardim-analia-franco", "santana", "butanta", "cidade-jardim",
-]
+# ---------------------------------------------------------------- perfil
+AREA_ALTO_M2 = 120       # Alto padrão: maior planta a partir de ~120 m²
+AREA_BOM_M2 = 80         # Bom padrão: a partir de ~80 m² + suíte + varanda + vaga
+# Só Prefeitura (sem planta): área construída total ÷ unidades. Inclui áreas comuns e garagem.
+PREF_M2_UNID_ALTO = 200  # >= 200 m² construídos/unid. ≈ planta de 120 m²  -> Alto (estimativa)
+PREF_M2_UNID_BOM = 140   # 140–200                                        -> Bom (estimativa); < 140 = compacto
+UNIDADES_MINIMAS = 8     # ignora sobrados e prédios minúsculos
 
-# Rede
-USER_AGENT = "Mozilla/5.0 (compatible; unniglass-radar/0.1; uso interno)"
-INTERVALO_POR_HOST_S = 2.0      # pausa mínima entre requisições ao mesmo site
-CACHE_HORAS_LISTAGEM = 20        # listagens: recoleta 1x por dia
-CACHE_HORAS_DETALHE = 72         # página do empreendimento muda devagar
-CACHE_HORAS_PREFEITURA = 24 * 7  # extratos semestrais mudam pouco
+# Rótulo de confiança a partir da pontuação interna (0–100)
+CONFIANCA_ALTA = 75
+CONFIANCA_MEDIA = 50
+PENALIDADE_ALERTA_GOOGLE = 25
 
-# Prefeitura: dataset CKAN do Sistema Aprova Digital (SMUL)
+# ---------------------------------------------------------------- regiões iniciais
+# Só usadas para criar a tabela na primeira vez; depois edite pelo comando "regioes".
+REGIOES_INICIAIS = {
+    "Vila Mariana / Klabin": ["Vila Mariana", "Chácara Klabin", "Vila Clementino", "Paraíso", "Aclimação"],
+    "Ipiranga": ["Ipiranga", "Alto do Ipiranga", "Vila Dom Pedro I", "Sacomã", "Cursino"],
+    "Moema / Ibirapuera": ["Moema", "Indianópolis", "Ibirapuera"],
+    "Brooklin / Campo Belo": ["Brooklin", "Campo Belo", "Vila Nova Conceição", "Vila Olímpia"],
+    "Pinheiros / Vila Madalena": ["Pinheiros", "Vila Madalena", "Sumarezinho", "Perdizes"],
+    "Jardins / Paulista": ["Jardim Paulista", "Cerqueira César", "Bela Vista", "Higienópolis"],
+    "Mooca / Tatuapé": ["Mooca", "Tatuapé"],
+    "Butantã": ["Butantã"],
+}
+# Bairros do teste rápido
+BAIRROS_TESTE = ["Vila Mariana", "Pinheiros", "Moema", "Ibirapuera", "Butantã"]
+
+# ---------------------------------------------------------------- rede
+USER_AGENT = "unniglass-radar/0.2 (coletor interno; python-requests)"
+INTERVALO_POR_HOST_S = 2.0      # pausa mínima entre requisições ao mesmo site (Nominatim: máx. 1/s)
+CACHE_HORAS_LISTAGEM = 20
+CACHE_HORAS_DETALHE = 72
+CACHE_HORAS_PREFEITURA = 24 * 7
+
 CKAN_DATASET_AD = "https://dados.prefeitura.sp.gov.br/api/3/action/package_show?id=ad"
-# Quantos extratos semestrais mais recentes ler
 EXTRATOS_AD = 3
 GEOSAMPA_WFS = "https://wfs.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wfs"
 
-# Sites de construtoras: domínio -> sitemap. O coletor procura a página do empreendimento
-# pelo nome. Adicione conforme for vendo quem aparece. (Cada domínio precisa estar liberado
-# na rede do ambiente onde o script roda.)
+# Google Places (opcional): avaliações que mencionam obra baixam a confiança.
+# Defina a variável de ambiente GOOGLE_PLACES_API_KEY para ativar.
+
+# ---------------------------------------------------------------- construtoras
+# Domínios oficiais. "aprovado": False até o Luigi conferir; só os aprovados são consultados
+# (e cada domínio precisa estar liberado na rede do ambiente onde o script roda).
+# "fonte" diz de onde veio o domínio.
 CONSTRUTORAS = {
-    # "Cyrela": {"dominio": "www.cyrela.com.br", "sitemap": "https://www.cyrela.com.br/sitemap.xml"},
-    # "EZTEC": {"dominio": "www.eztec.com.br", "sitemap": "https://www.eztec.com.br/sitemap.xml"},
+    "Lavvi":         {"dominio": "www.lavvi.com.br",            "fonte": "apto.vc", "aprovado": False},
+    "Even":          {"dominio": "www.even.com.br",             "fonte": "apto.vc", "aprovado": False},
+    "EZTEC":         {"dominio": "www.eztec.com.br",            "fonte": "apto.vc", "aprovado": False},
+    "Lindenberg":    {"dominio": "lindenberg.com.br",           "fonte": "apto.vc", "aprovado": False},
+    "Gafisa":        {"dominio": "www.gafisa.com.br",           "fonte": "política de privacidade da Gafisa", "aprovado": False},
+    "Trisul":        {"dominio": "trisul-sa.com.br",            "fonte": "Yahoo Finance / StockAnalysis", "aprovado": False},
+    "Mitre":         {"dominio": "www.mitrerealty.com.br",      "fonte": "apto.vc", "aprovado": False},
+    "Cyrela":        {"dominio": "www.cyrela.com.br",           "fonte": "Reclame Aqui / registro do domínio", "aprovado": False},
+    "Living":        {"dominio": "www.living.com.br",           "fonte": "NÃO VERIFICADO (marca da Cyrela)", "aprovado": False},
+    "Kallas":        {"dominio": "grupokallas.com.br",          "fonte": "apto.vc", "aprovado": False},
+    "Helbor":        {"dominio": "www.helbor.com.br",           "fonte": "apto.vc", "aprovado": False},
+    "MAC":           {"dominio": "www.mac.com.br",              "fonte": "apto.vc", "aprovado": False},
+    "Idea Zarvos":   {"dominio": "www.ideazarvos.com.br",       "fonte": "ZoomInfo", "aprovado": False},
+    "Fibra Experts": {"dominio": "www.fibraexperts.com.br",     "fonte": "comunicado à imprensa (PR Newswire)", "aprovado": False},
+    "Setin":         {"dominio": "www.setin.com.br",            "fonte": "apto.vc", "aprovado": False},
+    "SKR":           {"dominio": "skr.com.br",                  "fonte": "diretório Ampliz", "aprovado": False},
+    "Yuny":          {"dominio": "www.yuny.com.br",             "fonte": "apto.vc", "aprovado": False},
+    "Exto":          {"dominio": "www.exto.com.br",             "fonte": "apto.vc", "aprovado": False},
+    "Tegra":         {"dominio": "www.tegraincorporadora.com.br", "fonte": "apto.vc", "aprovado": False},
+    "MPD":           {"dominio": "www.mpd.com.br",              "fonte": "apto.vc", "aprovado": False},
+    "Mbigucci":      {"dominio": "www.mbigucci.com.br",         "fonte": "apto.vc", "aprovado": False},
+    "Diálogo":       {"dominio": "www.dialogo.com.br",          "fonte": "apto.vc", "aprovado": False},
+    "Gamaro":        {"dominio": "gamaro.com.br",               "fonte": "apto.vc", "aprovado": False},
 }

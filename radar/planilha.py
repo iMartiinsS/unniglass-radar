@@ -66,19 +66,50 @@ def _status(v) -> str | None:
     return None
 
 
+ABAS = ("Rota", "Bairros vizinhos")
+
+
 def ler(caminho: str | Path) -> tuple[pd.DataFrame, dict]:
+    """Lê as abas "Rota" e "Bairros vizinhos" (ou todas, se não existirem) e junta numa tabela."""
     caminho = Path(caminho)
     if caminho.suffix.lower() in (".xlsx", ".xlsm", ".xls"):
-        df = pd.read_excel(caminho, dtype=str)
+        abas = pd.read_excel(caminho, dtype=str, sheet_name=None)
+        escolhidas = {n: d for n, d in abas.items() if normalizar(n) in {normalizar(a) for a in ABAS}} or abas
+        partes = []
+        for nome, d in escolhidas.items():
+            d = d.dropna(how="all").copy()
+            d["_aba"] = nome
+            partes.append(d)
+        df = pd.concat(partes, ignore_index=True) if partes else pd.DataFrame()
     else:
         df = pd.read_csv(caminho, sep=None, engine="python", dtype=str, encoding="utf-8-sig")
-    df = df.dropna(how="all")
-    return df, mapear_colunas(df.columns)
+        df["_aba"] = caminho.stem
+    df = df.dropna(how="all", subset=[c for c in df.columns if c != "_aba"])
+    return df, mapear_colunas([c for c in df.columns if c != "_aba"])
+
+
+def _cita_construtora(fontes_txt: str, urls: list[str]) -> str | None:
+    """A coluna Fontes cita o site oficial da construtora?"""
+    from radar.fontes.construtora import dominios
+    for u in urls:
+        host = re.sub(r"^https?://(www\.)?", "", u).split("/")[0].lower()
+        if any(host == d or host.endswith("." + d) for d in dominios()):
+            return u
+    if re.search(r"site (?:oficial|da construtora|da incorporadora)", normalizar(fontes_txt)):
+        return "citação do site da construtora"
+    return None
 
 
 def importar(con, caminho, gravar) -> list[tuple[int, dict]]:
-    """Grava cada linha como fonte 'planilha'. Devolve (id_fonte, campos de campo) para aplicar
-    no prédio depois do casamento."""
+    """Grava cada linha como fonte 'planilha'. Devolve (id_fonte, ações) para aplicar no prédio
+    depois do casamento.
+
+    Regras:
+    - "Entregue" + Fontes cita o site da construtora -> Entregue, origem construtora;
+    - "Entregue" + status de visita (Panfletado/Falou com zelador/Contato do síndico) -> Entregue, origem equipe;
+    - "Entregue" sem isso -> Confirmar no local;
+    - "Em obras" + observação "visto em campo" -> Em obras, origem equipe.
+    """
     df, mapa = ler(caminho)
     pendentes = []
     for i, linha in df.iterrows():
@@ -86,24 +117,36 @@ def importar(con, caminho, gravar) -> list[tuple[int, dict]]:
         if not (r.get("nome") or r.get("endereco")):
             continue
         areas = numeros(r.get("metragem"))
-        fase = r.get("fase") or ""
-        urls = re.findall(r"https?://\S+", r.get("fontes") or "")
+        areas = [a for a in areas if 15 <= a <= 2000]
+        fase = normalizar(r.get("fase"))
+        fontes_txt = r.get("fontes") or ""
+        urls = re.findall(r"https?://[^\s,;|]+", fontes_txt)
         status = _status(r.get("status_campo"))
-        entregue_planilha = normalizar(fase).startswith("entregue")
-        sinal = "planilha_entregue" if entregue_planilha else "planilha"
+        obs = r.get("obs") or ""
+        entregue = fase.startswith("entregue")
+        site_construtora = _cita_construtora(fontes_txt, urls) if entregue else None
+        fase_campo = None
+        if entregue and not site_construtora and status in _VISITADO:
+            fase_campo = "Entregue"
+        if fase.startswith("em obra") and "visto em campo" in normalizar(obs):
+            fase_campo = "Em obras"
+        sinal = "planilha_entregue" if entregue and not site_construtora and not fase_campo else "planilha"
         chave = slug(f"{r.get('nome') or ''} {r.get('endereco') or ''}")[:120] or f"linha-{i}"
-        fid = gravar(con, "planilha", chave, url=urls[0] if urls else None, nome=r.get("nome"),
-                     endereco=r.get("endereco"), bairro=r.get("bairro"),
-                     lat=_coord(r.get("lat")), lng=_coord(r.get("lng")), construtora=r.get("construtora"),
+        comum = dict(nome=r.get("nome"), endereco=r.get("endereco"), bairro=r.get("bairro"),
+                     lat=_coord(r.get("lat")), lng=_coord(r.get("lng")), construtora=r.get("construtora"))
+        fid = gravar(con, "planilha", chave, url=urls[0] if urls else None, **comum,
                      area_min=min(areas) if areas else None, area_max=max(areas) if areas else None,
                      preco_min=preco(r.get("preco")), data_prevista=data_iso(r.get("data_prevista")),
-                     sinal=sinal, detalhe=f"planilha: fase '{fase}'" if fase else "planilha",
-                     dados_json={**r, "urls": urls})
-        pendentes.append((fid, {
-            "status": status, "obs": r.get("obs"),
-            # Só conta como confirmação de rua se a planilha diz Entregue E a equipe esteve lá
-            "confirmou_entrega": True if entregue_planilha and status in _VISITADO else None,
-        }))
+                     sinal=sinal, detalhe=f"planilha ({linha.get('_aba')}): fase '{r.get('fase') or ''}'",
+                     dados_json={**r, "urls": urls, "aba": linha.get("_aba")})
+        fid_construtora = None
+        if site_construtora:
+            fid_construtora = gravar(con, "construtora", f"planilha:{chave}", **comum,
+                                     url=site_construtora if site_construtora.startswith("http") else None,
+                                     sinal="construtora_entregue",
+                                     detalhe=f"planilha: Fontes cita o site da construtora ({site_construtora})")
+        pendentes.append((fid, {"status": status, "obs": obs or None, "fase_campo": fase_campo,
+                                "fonte_construtora": fid_construtora}))
     return pendentes
 
 

@@ -6,7 +6,7 @@ import logging
 import re
 
 import config
-from radar import http
+from radar import http, perfil
 from radar.util import data_iso, numeros, preco
 
 log = logging.getLogger(__name__)
@@ -68,9 +68,12 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
                 continue
             areas = numeros(d.get("unitText")) or numeros(d.get("area"))
             areas = [a for a in areas if 15 <= a <= 2000]
-            # O "area" da listagem é a menor planta; o filtro usa a maior, vinda da página
-            if areas and max(areas) < config.AREA_MINIMA_M2:
-                continue
+            texto = " ".join(str(d.get(k) or "") for k in ("unitText", "condoText", "slogan", "name",
+                                                           "suites", "parking", "moreHighlights"))
+            texto += " " + " ".join(h.get("name", "") for h in d.get("highlights") or [])
+            social = bool(d.get("housingAssistance")) or perfil.eh_social(texto)
+            pf = perfil.classificar(max(areas) if areas else None, perfil.suites(str(d.get("suites"))),
+                                    perfil.vagas(str(d.get("parking"))), perfil.tem_varanda(texto), social)
             # Só incorporação/construção (a página também lista arquitetos e paisagistas)
             empresas = [c["name"] for s in d.get("companySections") or []
                         if re.search(r"incorpora|constru", s.get("name") or "", re.I)
@@ -83,8 +86,10 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
                    construtora=", ".join(empresas) or None,
                    area_min=min(areas) if areas else None, area_max=max(areas) if areas else None,
                    preco_min=preco(d.get("price")), data_prevista=entrega, sinal=s, detalhe=txt,
+                   padrao=pf.padrao, padrao_obs=pf.obs,
                    unidades=d.get("units"),
-                   dados_json={k: d.get(k) for k in ("status", "ready", "release", "units", "floors",
-                                                       "towers", "updatedAt", "area", "unitText")})
+                   dados_json={k: d.get(k) for k in ("status", "ready", "release", "units", "floors", "towers",
+                                                       "updatedAt", "area", "unitText", "suites", "parking",
+                                                       "housingAssistance")})
             n += 1
     return n

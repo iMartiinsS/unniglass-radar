@@ -1,15 +1,33 @@
-"""Radar Unniglass: prédios de alto padrão sendo entregues em São Paulo.
+"""Radar Unniglass: prédios residenciais novos sendo entregues em São Paulo.
 
-Uso:
-  python rodar.py diario                       # coleta tudo, cruza, calcula e exporta CSV
-  python rodar.py diario --so prefeitura       # só uma fonte (prefeitura, myside, aptovc, construtora)
-  python rodar.py diario --bairros moema,itaim-bibi
-  python rodar.py planilha minha.xlsx --mostrar-colunas   # confere o mapeamento antes
-  python rodar.py planilha minha.xlsx
+Coleta
+  python rodar.py diario                                  # todas as regiões (agendador)
+  python rodar.py coletar --regiao "Brooklin / Campo Belo"
+  python rodar.py coletar --teste                         # 5 bairros de teste
+  python rodar.py coletar --bairros "Moema,Vila Mariana" --so myside,aptovc
+
+Consulta e exportação
+  python rodar.py resumo                                  # prédios por fase e por região
+  python rodar.py listar --regiao "Butantã" --fase "Entregando agora"
+  python rodar.py exportar [--todos]                      # dados/predios.xlsx (abas por região) + .csv
+
+Campo (o que a equipe marca vale mais que qualquer portal e nunca é sobrescrito)
   python rodar.py campo 12 --status Panfletado --obs "zelador: Sr. João"
-  python rodar.py campo 12 --entregue          # equipe confirmou entrega na rua
-  python rodar.py exportar [--todos]
-  python rodar.py listar [--fase "Entregando agora"]
+  python rodar.py campo 12 --entregue                     # viu entregue na rua
+  python rodar.py campo 12 --em-obras                     # viu em obras na rua
+  python rodar.py campo 12 --alerta "avaliação Google 11/2026 fala de obra"
+
+Regiões
+  python rodar.py regioes                                 # lista
+  python rodar.py regioes criar "Santana" --bairros "Santana,Jardim São Paulo"
+  python rodar.py regioes renomear "Butantã" "Butantã / Morumbi"
+  python rodar.py regioes add "Butantã / Morumbi" --bairros "Morumbi,Jardim Guedala"
+  python rodar.py regioes rm "Ipiranga" --bairros "Cursino"
+  python rodar.py regioes apagar "Mooca / Tatuapé"
+
+Planilha da equipe
+  python rodar.py planilha Unniglass_predios_campo_2026-12-08.xlsx --mostrar-colunas
+  python rodar.py planilha Unniglass_predios_campo_2026-12-08.xlsx
 """
 from __future__ import annotations
 
@@ -20,9 +38,10 @@ import sys
 from datetime import date
 
 import config
-from radar import casamento, db, exportar, planilha
+from radar import casamento, db, exportar, planilha, regioes
 from radar.confianca import janela
 from radar.db import gravar_fonte
+from radar.util import slug
 
 log = logging.getLogger("radar")
 
@@ -32,100 +51,179 @@ def anos_alvo(hoje: date) -> set[str]:
     return {str(a) for a in range(int(ini[:4]), int(fim[:4]) + 1)}
 
 
-def cmd_diario(a) -> None:
-    from radar.fontes import aptovc, construtora, myside, prefeitura_ad
+def _bairros(con, a) -> list[str]:
+    if getattr(a, "teste", False):
+        return config.BAIRROS_TESTE
+    if getattr(a, "bairros", None):
+        return [b.strip() for b in a.bairros.split(",") if b.strip()]
+    if getattr(a, "regiao", None):
+        return regioes.bairros_da_regiao(con, a.regiao)
+    return sorted({b for bs in regioes.listar(con).values() for b in bs})
+
+
+def cmd_coletar(a) -> None:
+    from radar.fontes import aptovc, construtora, google, myside, prefeitura_ad
     hoje = date.today()
-    bairros = a.bairros.split(",") if a.bairros else config.BAIRROS
-    fontes = set(a.so.split(",")) if a.so else {"prefeitura", "myside", "aptovc", "construtora"}
     con = db.conectar()
+    slugs = sorted({slug(b) for b in _bairros(con, a)})
+    fontes = set(a.so.split(",")) if a.so else {"prefeitura", "myside", "aptovc", "construtora", "google"}
+    log.info("Bairros (slugs): %s", ", ".join(slugs))
     inicio, resumo = db.agora(), {}
-    etapas = [("prefeitura", lambda: prefeitura_ad.coletar(con, gravar_fonte, hoje)),
-              ("myside", lambda: myside.coletar(con, bairros, anos_alvo(hoje), gravar_fonte)),
-              ("aptovc", lambda: aptovc.coletar(con, bairros, anos_alvo(hoje), gravar_fonte))]
-    for nome, fn in etapas:
+
+    def etapa(nome, fn):
         if nome not in fontes:
-            continue
+            return
         try:
             resumo[nome] = fn()
         except Exception as e:  # noqa: BLE001 - uma fonte fora do ar não derruba as outras
             log.exception("falha na fonte %s", nome)
             resumo[nome] = f"erro: {e}"
         con.commit()
+
+    etapa("prefeitura", lambda: prefeitura_ad.coletar(con, gravar_fonte, hoje))
+    etapa("myside", lambda: myside.coletar(con, slugs, anos_alvo(hoje), gravar_fonte))
+    etapa("aptovc", lambda: aptovc.coletar(con, slugs, anos_alvo(hoje), gravar_fonte))
     resumo["predios_novos"] = casamento.casar_pendentes(con)
     casamento.consolidar(con, hoje)
-    if "construtora" in fontes:  # depende dos prédios já consolidados
-        try:
-            resumo["construtora"] = construtora.coletar(con, gravar_fonte)
-        except Exception as e:  # noqa: BLE001
-            log.exception("falha na fonte construtora")
-            resumo["construtora"] = f"erro: {e}"
-        casamento.consolidar(con, hoje)
-    caminho, n = exportar.exportar(con)
+    con.commit()
+    etapa("construtora", lambda: construtora.coletar(con, gravar_fonte))
+    etapa("google", lambda: google.coletar(con, gravar_fonte))
+    casamento.consolidar(con, hoje)
+    csv_p, xlsx_p, n = exportar.exportar(con)
     resumo["exportados"] = n
     con.execute("INSERT INTO execucoes (inicio, fim, resumo) VALUES (?,?,?)",
                 (inicio, db.agora(), json.dumps(resumo, ensure_ascii=False)))
     con.commit()
     print(json.dumps(resumo, ensure_ascii=False, indent=2))
-    print(f"CSV: {caminho}")
+    print(f"Excel: {xlsx_p}\nCSV:   {csv_p}")
+    imprimir_resumo(con)
+
+
+def imprimir_resumo(con) -> None:
+    linhas = con.execute("""
+        SELECT COALESCE(regiao, ?) regiao, fase, padrao, count(*) n FROM predios
+        WHERE padrao IN ('Alto','Bom') AND (na_janela=1 OR status_campo <> 'A visitar' OR fase_campo IS NOT NULL)
+        GROUP BY 1, 2, 3""", (regioes.SEM_REGIAO,)).fetchall()
+    fases = list(db.FASES)
+    tab: dict[str, dict[str, int]] = {}
+    for r in linhas:
+        tab.setdefault(r["regiao"], {}).setdefault(r["fase"], 0)
+        tab[r["regiao"]][r["fase"]] += r["n"]
+    larg = max([len(x) for x in tab] + [12])
+    print("\n" + "Região".ljust(larg) + "".join(f"{f[:18]:>20}" for f in fases) + f"{'Total':>8}")
+    tot = {f: 0 for f in fases}
+    for reg in list(regioes.listar(con)) + [regioes.SEM_REGIAO]:
+        if reg not in tab:
+            continue
+        vals = [tab[reg].get(f, 0) for f in fases]
+        for f, v in zip(fases, vals):
+            tot[f] += v
+        print(reg.ljust(larg) + "".join(f"{v:>20}" for v in vals) + f"{sum(vals):>8}")
+    print("TOTAL".ljust(larg) + "".join(f"{tot[f]:>20}" for f in fases) + f"{sum(tot.values()):>8}")
+    pad = dict(con.execute("""SELECT padrao, count(*) FROM predios WHERE padrao IN ('Alto','Bom')
+        AND (na_janela=1 OR status_campo <> 'A visitar' OR fase_campo IS NOT NULL) GROUP BY 1""").fetchall())
+    exc = con.execute("SELECT count(*) FROM predios WHERE na_janela=1 AND (padrao='Baixo' OR padrao IS NULL)"
+                      ).fetchone()[0]
+    print(f"\nPadrão: Alto {pad.get('Alto', 0)} · Bom {pad.get('Bom', 0)} · excluídos (baixo padrão/sem metragem) {exc}")
+
+
+def cmd_resumo(a) -> None:
+    imprimir_resumo(db.conectar())
 
 
 def cmd_planilha(a) -> None:
     df, mapa = planilha.ler(a.arquivo)
     if a.mostrar_colunas:
         print("Coluna da planilha  ->  campo do radar")
-        for c in df.columns:
+        for c in [c for c in df.columns if c != "_aba"]:
             print(f"  {c!r:40} -> {mapa.get(c, '(ignorada)')}")
-        print(f"{len(df)} linhas")
+        print(f"{len(df)} linhas · abas: {', '.join(df['_aba'].unique())}")
         return
     con = db.conectar()
     pend = planilha.importar(con, a.arquivo, gravar_fonte)
     casamento.casar_pendentes(con)
-    for fid, campo in pend:
+    for fid, acao in pend:
         pid = con.execute("SELECT predio_id FROM fontes WHERE id=?", (fid,)).fetchone()[0]
-        atual = con.execute("SELECT status_campo FROM predios WHERE id=?", (pid,)).fetchone()[0]
-        if (campo["status"] and atual == "A visitar") or campo["obs"] or campo["confirmou_entrega"]:
-            db.registrar_campo(con, pid, campo["status"], campo["obs"], campo["confirmou_entrega"],
-                               quem="planilha")
+        if acao["fonte_construtora"]:
+            con.execute("UPDATE fontes SET predio_id=? WHERE id=?", (pid, acao["fonte_construtora"]))
+        atual = con.execute("SELECT status_campo, fase_campo FROM predios WHERE id=?", (pid,)).fetchone()
+        status = acao["status"] if acao["status"] and atual["status_campo"] == "A visitar" else None
+        fase_campo = acao["fase_campo"] if acao["fase_campo"] and not atual["fase_campo"] else None
+        if status or fase_campo or acao["obs"]:
+            db.registrar_campo(con, pid, status, acao["obs"], fase_campo, quem="planilha")
     casamento.consolidar(con)
     con.commit()
     print(f"{len(pend)} linhas importadas")
+    imprimir_resumo(con)
 
 
 def cmd_campo(a) -> None:
     con = db.conectar()
-    db.registrar_campo(con, a.id, a.status, a.obs, True if a.entregue else None, quem=a.quem)
+    fase = "Entregue" if a.entregue else ("Em obras" if a.em_obras else None)
+    db.registrar_campo(con, a.id, a.status, a.obs, fase, a.alerta, quem=a.quem)
     casamento.consolidar(con)
     con.commit()
-    p = con.execute("SELECT nome, fase, confianca, status_campo FROM predios WHERE id=?", (a.id,)).fetchone()
+    p = con.execute("SELECT nome, endereco, fase, confianca_nivel, origem, status_campo FROM predios WHERE id=?",
+                    (a.id,)).fetchone()
     print(dict(p))
 
 
 def cmd_exportar(a) -> None:
-    con = db.conectar()
-    caminho, n = exportar.exportar(con, so_janela=not a.todos)
-    print(f"{n} prédios -> {caminho}")
+    csv_p, xlsx_p, n = exportar.exportar(db.conectar(), so_janela=not a.todos)
+    print(f"{n} prédios -> {xlsx_p} e {csv_p}")
 
 
 def cmd_listar(a) -> None:
     con = db.conectar()
-    q = "SELECT id, fase, confianca, nome, endereco, construtora, bairro, data_prevista, status_campo, motivo FROM predios WHERE na_janela=1"
-    args = ()
-    if a.fase:
-        q, args = q + " AND fase=?", (a.fase,)
-    for r in con.execute(q + " ORDER BY confianca DESC", args):
-        print(f"[{r['id']:>4}] {r['fase']:<18} {r['confianca']:>3}  {r['nome'] or r['endereco'] or '(sem nome)'} "
-              f"· {r['bairro'] or ''} · {r['data_prevista'] or ''} · {r['status_campo']}\n"
-              f"        {(r['construtora'] or '')[:50]} · {r['motivo']}")
+    q = ("SELECT * FROM predios WHERE padrao IN ('Alto','Bom') AND (na_janela=1 OR status_campo <> 'A visitar' "
+         "OR fase_campo IS NOT NULL)")
+    args: list = []
+    for campo, valor in (("regiao", a.regiao), ("fase", a.fase), ("padrao", a.padrao)):
+        if valor:
+            q += f" AND {campo}=?"
+            args.append(valor)
+    q += " ORDER BY CASE padrao WHEN 'Alto' THEN 0 ELSE 1 END, confianca DESC"
+    for r in con.execute(q, args):
+        est = " (est.)" if r["padrao_estimado"] else ""
+        print(f"[{r['id']:>4}] {r['fase']:<18} {r['confianca_nivel']:<5} {r['padrao']}{est:<6} "
+              f"{r['nome'] or r['endereco'] or '(sem nome)'} · {r['bairro'] or ''} · {r['regiao'] or ''}\n"
+              f"        {r['endereco'] or ''} · {(r['construtora'] or '')[:40]} · origem: {r['origem']} · "
+              f"{r['status_campo']}\n        {r['motivo']}")
+
+
+def cmd_regioes(a) -> None:
+    con = db.conectar()
+    bairros = [b.strip() for b in (a.bairros or "").split(",") if b.strip()]
+    if a.acao == "criar":
+        regioes.criar(con, a.nome, bairros)
+    elif a.acao == "renomear":
+        regioes.renomear(con, a.nome, a.novo)
+    elif a.acao == "add":
+        regioes.adicionar_bairros(con, a.nome, bairros)
+    elif a.acao == "rm":
+        regioes.remover_bairros(con, a.nome, bairros)
+    elif a.acao == "apagar":
+        regioes.apagar(con, a.nome)
+    if a.acao != "listar":
+        casamento.consolidar(con)   # reatribui a região dos prédios
+        con.commit()
+    for nome, bs in regioes.listar(con).items():
+        print(f"{nome}: {', '.join(bs)}")
 
 
 def main(argv=None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    d = sub.add_parser("diario")
-    d.add_argument("--so", help="fontes separadas por vírgula")
-    d.add_argument("--bairros", help="slugs separados por vírgula")
-    d.set_defaults(fn=cmd_diario)
+    for nome in ("coletar", "diario"):
+        c = sub.add_parser(nome)
+        g = c.add_mutually_exclusive_group()
+        g.add_argument("--regiao")
+        g.add_argument("--bairros", help="nomes separados por vírgula")
+        g.add_argument("--teste", action="store_true", help="5 bairros de teste")
+        c.add_argument("--so", help="fontes: prefeitura,myside,aptovc,construtora,google")
+        c.set_defaults(fn=cmd_coletar)
+    sub.add_parser("resumo").set_defaults(fn=cmd_resumo)
     p = sub.add_parser("planilha")
     p.add_argument("arquivo")
     p.add_argument("--mostrar-colunas", action="store_true")
@@ -134,15 +232,26 @@ def main(argv=None) -> None:
     c.add_argument("id", type=int)
     c.add_argument("--status", choices=db.STATUS_CAMPO)
     c.add_argument("--obs")
-    c.add_argument("--entregue", action="store_true", help="equipe confirmou entrega na rua")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument("--entregue", action="store_true", help="equipe viu entregue")
+    g.add_argument("--em-obras", action="store_true", help="equipe viu em obras")
+    c.add_argument("--alerta", help="ex.: avaliação do Google falando de obra")
     c.add_argument("--quem", default="")
     c.set_defaults(fn=cmd_campo)
     e = sub.add_parser("exportar")
     e.add_argument("--todos", action="store_true")
     e.set_defaults(fn=cmd_exportar)
     li = sub.add_parser("listar")
+    li.add_argument("--regiao")
     li.add_argument("--fase", choices=db.FASES)
+    li.add_argument("--padrao", choices=("Alto", "Bom"))
     li.set_defaults(fn=cmd_listar)
+    r = sub.add_parser("regioes")
+    r.add_argument("acao", nargs="?", default="listar", choices=("listar", "criar", "renomear", "add", "rm", "apagar"))
+    r.add_argument("nome", nargs="?")
+    r.add_argument("novo", nargs="?")
+    r.add_argument("--bairros")
+    r.set_defaults(fn=cmd_regioes)
     a = ap.parse_args(argv)
     a.fn(a)
 

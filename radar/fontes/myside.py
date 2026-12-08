@@ -8,7 +8,7 @@ import re
 from bs4 import BeautifulSoup
 
 import config
-from radar import http
+from radar import http, perfil
 from radar.util import data_iso, numeros, preco
 
 log = logging.getLogger(__name__)
@@ -85,6 +85,11 @@ def detalhe(url: str) -> dict:
                 resposta = (q.get("acceptedAnswer") or {}).get("text", "")
                 if "entreg" in pergunta.lower():
                     r["texto_entrega"] = resposta
+    # Características das plantas (suíte, vaga, varanda) e sinais de habitação social
+    from radar.fontes.construtora import texto_principal  # sem menu/rodapé
+    texto = texto_principal(html)
+    r.update(suites=perfil.suites(texto), vagas=perfil.vagas(texto), varanda=perfil.tem_varanda(texto),
+             social=perfil.eh_social(texto))
     m = re.search(r"apartamentos da construtora ([^<\"]+)<", html)
     if m:
         r["construtora"] = m.group(1).strip()
@@ -115,7 +120,7 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
         log.info("MySide %s: %d empreendimentos na listagem", b, len(itens))
         for it in itens:
             # Filtro barato antes de abrir a página: metragem e ano de entrega
-            if it["area_max"] is not None and it["area_max"] < config.AREA_MINIMA_M2:
+            if it["area_max"] is not None and it["area_max"] < config.AREA_BOM_M2:
                 continue
             if it["ano"] and it["ano"] not in anos_alvo:
                 continue
@@ -124,15 +129,16 @@ def coletar(con, bairros: list[str], anos_alvo: set[str], gravar) -> int:
                 continue
             s, txt = sinal(d)
             chave = it["url"].rstrip("/").rsplit("/", 1)[-1]
-            if d.get("area_max") is not None and d["area_max"] < config.AREA_MINIMA_M2:
-                continue
             if d.get("data_prevista") and d["data_prevista"][:4] not in anos_alvo:
                 continue
+            pf = perfil.classificar(d.get("area_max"), d.get("suites"), d.get("vagas"), d.get("varanda"),
+                                    d.get("social", False))
             gravar(con, "myside", chave, url=it["url"], nome=d.get("nome"),
                    endereco=d.get("endereco"), bairro=d.get("bairro"),
                    lat=d.get("lat"), lng=d.get("lng"),
                    construtora=d.get("construtora"), area_min=d.get("area_min"), area_max=d.get("area_max"),
                    preco_min=d.get("preco_min"), preco_max=d.get("preco_max"),
+                   padrao=pf.padrao, padrao_obs=pf.obs,
                    data_prevista=d.get("data_prevista"), sinal=s, detalhe=txt, dados_json=d)
             n += 1
     return n

@@ -76,14 +76,28 @@ def _urls_sitemap(url: str, profundidade: int = 0) -> list[str]:
     return locs
 
 
+def config_da_construtora(nome: str | None, so_aprovadas: bool = True) -> dict | None:
+    """'Adolpho Lindenberg Construtora' -> config de 'Lindenberg' (todas as palavras da chave no nome)."""
+    tokens = set(normalizar(nome).split())
+    for chave, cfg in config.CONSTRUTORAS.items():
+        if set(normalizar(chave).split()) <= tokens and (cfg.get("aprovado") or not so_aprovadas):
+            return {"nome": chave, **cfg}
+    return None
+
+
+def dominios(so_aprovadas: bool = False) -> set[str]:
+    return {c["dominio"].removeprefix("www.") for c in config.CONSTRUTORAS.values()
+            if c.get("aprovado") or not so_aprovadas}
+
+
 def achar_pagina(construtora: str, nome: str) -> str | None:
-    cfg = next((v for k, v in config.CONSTRUTORAS.items()
-                if normalizar(k) in normalizar(construtora)), None)
+    cfg = config_da_construtora(construtora)
     if not cfg or not nome:
         return None
+    sitemap = cfg.get("sitemap") or f"https://{cfg['dominio']}/sitemap.xml"
     alvo = slug(nome)
     melhor, nota = None, 0.0
-    for u in _urls_sitemap(cfg["sitemap"]):
+    for u in _urls_sitemap(sitemap):
         ultimo = u.rstrip("/").rsplit("/", 1)[-1]
         s = similaridade_nome(ultimo.replace("-", " "), nome)
         if alvo and alvo in u:
