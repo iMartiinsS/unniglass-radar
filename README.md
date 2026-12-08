@@ -84,12 +84,43 @@ python rodar.py planilha Unniglass_predios_campo_2026-12-08.xlsx --mostrar-colun
 python tests/test_regras.py
 ```
 
-Saída: `dados/predios.xlsx` (uma aba por região + "Todas") e `dados/predios.csv` ("Todas").
+Banco: `estado/radar.sqlite` (versionado). Saída: `dados/predios.xlsx` (uma aba por região + "Todas") e `dados/predios.csv` ("Todas").
 Sem latitude/longitude nas planilhas: só endereço (as coordenadas ficam no banco para o mapa).
 
 Agendar 1x por dia no Windows: `powershell -ExecutionPolicy Bypass -File .\agendar_windows.ps1`.
 
-## Fase 2: app de campo (mapa e rota)
+## Página do celular (banco ao vivo)
+
+Link: https://claude.ai/artifact/9JL5HDtpFB9i1VSSaVbSaY (código em `pagina/`).
+
+- **Onde ficam os dados:** os prédios ficam no banco da página (`predios/<id>`), lidos ao abrir; a
+  página mostra "Atualizado às HH:MM" (`meta/coleta`). O HTML só é republicado quando a página muda.
+- **Campo é da equipe:** o que a equipe marca fica em `campo/<id>` (`status`, `fase_campo`, `obs`,
+  `em`, `por`) e as regiões em `config/regioes`. É a fonte única: o motor lê antes de cada coleta e
+  nunca escreve ali.
+- **Já tem envidraçamento:** prioridade 0, sai das rotas e fica no mapa apagado.
+- **Rotas:** links do Google Maps sem origem (o Maps usa o GPS do celular); a ordem parte do ponto
+  escolhido (toque no mapa, estação ou "Estou perto deste prédio"), lembrado no aparelho.
+- **Sem internet:** as marcações entram numa fila e sobem quando a conexão volta.
+
+Sincronização (o que a tarefa diária das 06:40 faz):
+
+```bash
+# 1. db_query campo e config (as_file) ->
+python rodar.py pagina ler-campo --campo campo.txt --regioes config.txt
+# 2. coleta
+python rodar.py diario
+# 3. db_query predios, meta e config (as_file) ->
+python rodar.py pagina ops --predios predios.txt --meta meta.txt --regioes config.txt --saida /tmp/ops
+# 4. db_write de cada /tmp/ops/ops_NNN.json, em ordem; 5. commit de estado/
+```
+
+As operações comparam o SQLite com o banco: só vai o que mudou, com `ifVersion`. O banco de coleta
+fica versionado em `estado/radar.sqlite`; o cache (`dados/`) não vai para o git.
+
+Duplicata do mesmo prédio: `python rodar.py juntar 77 78` (o 78 é absorvido pelo 77).
+
+## Fase 2: app de campo local (mapa e rota)
 
 ```bash
 python rodar.py app                      # abre em http://localhost:8000 no computador
