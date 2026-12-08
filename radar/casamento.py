@@ -104,12 +104,13 @@ def _padrao(fontes: list[dict]) -> tuple[str | None, bool, str]:
     return None, False, ""
 
 
-def consolidar(con, hoje: date | None = None, geocodificar: bool = True) -> None:
+def consolidar(con, hoje: date | None = None, geocodificar: bool = True, ids: list[int] | None = None) -> None:
     """Recalcula os campos de cada prédio a partir das fontes. Não toca nos campos de campo."""
     from radar import regioes
     from radar.fontes import nominatim
     mapa_regioes = regioes.listar(con)
-    for p in [dict(r) for r in con.execute("SELECT * FROM predios")]:
+    sql = "SELECT * FROM predios" + (f" WHERE id IN ({','.join('?' * len(ids))})" if ids else "")
+    for p in [dict(r) for r in con.execute(sql, ids or [])]:
         fontes = [dict(r) for r in con.execute("SELECT * FROM fontes WHERE predio_id=?", (p["id"],))]
         if not fontes:
             continue

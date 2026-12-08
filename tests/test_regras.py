@@ -251,3 +251,54 @@ def test_pagina_construtora_falsos_positivos():
     assert construtora._NAO_EMPREENDIMENTO.search("/skr-news/post/skr-conquista-selo-aqua-hqe-para-lizz-177/")
     assert construtora._NAO_EMPREENDIMENTO.search("/icones-mac/")
     assert not construtora._NAO_EMPREENDIMENTO.search("/empreendimento/ayya-jardins/")
+
+
+def _predio_rota(con, nome, lat, lng, padrao="Alto", prio=60, fase="Confirmar no local", status="A visitar",
+                 regiao="Vila Mariana / Klabin"):
+    con.execute("INSERT INTO predios (nome, lat, lng, padrao, prioridade, fase, status_campo, regiao) "
+                "VALUES (?,?,?,?,?,?,?,?)", (nome, lat, lng, padrao, prio, fase, status, regiao))
+
+
+def test_rota_selecao_e_ordem():
+    from radar import rotas
+    con = db.conectar(":memory:")
+    base = (-23.5890, -46.6340)
+    for i in range(6):
+        _predio_rota(con, f"P{i}", base[0] + 0.002 * i, base[1])
+    _predio_rota(con, "longe", -23.70, -46.80)                       # fora do raio
+    _predio_rota(con, "panfletado", base[0], base[1] + .001, status="Panfletado")
+    _predio_rota(con, "em obras", base[0], base[1] + .002, fase="Em obras")
+    _predio_rota(con, "outra região", base[0], base[1] + .003, regiao="Butantã")
+    p = rotas.Pedido(lat=base[0], lng=base[1], modo="carro", regiao="Vila Mariana / Klabin", fim="inicio")
+    sel, n = rotas.selecionar(con, p)
+    assert {x["nome"] for x in sel} == {f"P{i}" for i in range(6)} and n == 6
+    r = rotas.montar(con, p)
+    assert [x["nome"] for x in r.paradas] in ([f"P{i}" for i in range(6)], [f"P{i}" for i in range(5, -1, -1)])
+    assert r.fim["rotulo"] == "Volta ao ponto de partida" and r.links
+
+
+def test_rota_links_em_trechos():
+    from radar import rotas
+    inicio = {"lat": -23.5, "lng": -46.6}
+    ordem = [{"lat": -23.5 - i / 1000, "lng": -46.6} for i in range(1, 21)]
+    links = rotas.links_google_maps(inicio, ordem, inicio, "walking", 9)
+    assert len(links) == 3                                  # 20 prédios + volta = 21 paradas
+    assert all("api=1" in l and "travelmode=walking" in l for l in links)
+    assert all(l.count("|") <= 7 for l in links)            # até 9 paradas: 8 waypoints + destino
+
+
+def test_rota_bateria():
+    from radar import rotas
+    inicio = {"lat": -23.5890, "lng": -46.6340}
+    pontos = [{"nome": f"P{i}", "lat": -23.5890 + 0.01 * i, "lng": -46.6340, "prioridade": 50} for i in range(1, 6)]
+    ordem, fim, fora = rotas.cortar_por_bateria(inicio, pontos, "inicio", 1.35, 6.0)
+    assert fora and rotas.custo(inicio, ordem, fim, 1.35) <= 6.0
+
+
+def test_dois_opt_desfaz_cruzamento():
+    from radar import rotas
+    a = {"lat": 0.0, "lng": 0.0}
+    pts = [{"lat": 0.0, "lng": 0.01}, {"lat": 0.01, "lng": 0.0}, {"lat": 0.01, "lng": 0.01}]
+    ruim = [pts[0], pts[1], pts[2]]
+    bom = rotas.dois_opt(a, ruim, a, 1.0)
+    assert rotas.custo(a, bom, a, 1.0) <= rotas.custo(a, ruim, a, 1.0)

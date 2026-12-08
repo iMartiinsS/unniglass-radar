@@ -202,6 +202,31 @@ def cmd_listar(a) -> None:
               f"{r['status_campo']}\n        {r['motivo']}")
 
 
+def cmd_rota(a) -> None:
+    from radar import rotas
+    from radar.fontes import nominatim
+    lat, lng = a.lat, a.lng
+    if a.endereco:
+        achou = nominatim.buscar(a.endereco)
+        if not achou:
+            raise SystemExit(f"endereço não encontrado: {a.endereco}")
+        lat, lng = achou[0]["lat"], achou[0]["lng"]
+        print(f"Partida: {achou[0]['rotulo']}")
+    if lat is None or lng is None:
+        raise SystemExit("informe --endereco ou --lat/--lng")
+    r = rotas.montar(db.conectar(), rotas.Pedido(lat=lat, lng=lng, modo=a.modo, regiao=a.regiao, raio_km=a.raio,
+                                                 fim=a.fim, so_alto=a.so_alto, autonomia_km=a.autonomia))
+    print(f"\n{config.MODOS[a.modo]['nome']} · {len(r.paradas)} prédios · {r.distancia_km:.1f} km · "
+          f"{r.minutos_deslocamento} min de deslocamento ({r.minutos_total} min com panfletagem) · roteador {r.roteador}")
+    for i, p in enumerate(r.paradas, 1):
+        print(f"  {i:>2}. [{p['prioridade']}] {p['nome'] or '(sem nome)'} [{p['padrao']}] · {p['fase']} · {p['endereco']}")
+    print(f"  Fim: {r.fim.get('rotulo')}")
+    for av in r.avisos:
+        print(f"  ! {av}")
+    for i, link in enumerate(r.links, 1):
+        print(f"  Google Maps trecho {i}: {link}")
+
+
 def cmd_regioes(a) -> None:
     con = db.conectar()
     bairros = [b.strip() for b in (a.bairros or "").split(",") if b.strip()]
@@ -257,6 +282,21 @@ def main(argv=None) -> None:
     li.add_argument("--fase", choices=db.FASES)
     li.add_argument("--padrao", choices=("Alto", "Bom"))
     li.set_defaults(fn=cmd_listar)
+    sa = sub.add_parser("app", help="app web com mapa e rotas (Fase 2)")
+    sa.add_argument("--host", default="127.0.0.1", help="0.0.0.0 para abrir no celular pela rede")
+    sa.add_argument("--porta", type=int, default=8000)
+    sa.set_defaults(fn=lambda a: __import__("radar.app", fromlist=["servir"]).servir(a.host, a.porta))
+    rt = sub.add_parser("rota", help="monta uma rota pela linha de comando")
+    rt.add_argument("--endereco", help="ponto de partida (ou use --lat/--lng)")
+    rt.add_argument("--lat", type=float)
+    rt.add_argument("--lng", type=float)
+    rt.add_argument("--modo", choices=list(config.MODOS), default="a_pe")
+    rt.add_argument("--regiao", default="Perto de mim")
+    rt.add_argument("--raio", type=float)
+    rt.add_argument("--fim", choices=["estacao", "inicio", "ultimo"])
+    rt.add_argument("--so-alto", action="store_true")
+    rt.add_argument("--autonomia", type=float)
+    rt.set_defaults(fn=cmd_rota)
     r = sub.add_parser("regioes")
     r.add_argument("acao", nargs="?", default="listar", choices=("listar", "criar", "renomear", "add", "rm", "apagar"))
     r.add_argument("nome", nargs="?")

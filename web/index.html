@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d5e">
+<title>Radar Unniglass</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topo">
+  <div class="linha">
+    <strong class="marca">Radar Unniglass</strong>
+    <select id="regiao" aria-label="Região"></select>
+  </div>
+  <div class="contadores" id="contadores" aria-live="polite"></div>
+</header>
+
+<nav class="abas" role="tablist">
+  <button role="tab" data-aba="mapa" class="ativa">Mapa</button>
+  <button role="tab" data-aba="lista">Lista</button>
+  <button role="tab" data-aba="rota">Rota</button>
+</nav>
+
+<section id="filtros" class="filtros">
+  <select id="f-fase" aria-label="Fase"><option value="">Todas as fases</option></select>
+  <select id="f-padrao" aria-label="Padrão">
+    <option value="">Alto + Bom</option><option value="Alto">Só Alto</option><option value="Bom">Só Bom</option>
+  </select>
+  <select id="f-status" aria-label="Status"><option value="">Todos os status</option></select>
+</section>
+
+<main>
+  <div id="mapa" class="painel ativo"></div>
+  <div id="lista" class="painel"></div>
+  <div id="rota" class="painel">
+    <form id="form-rota" class="cartao">
+      <fieldset class="modos">
+        <legend>Como vamos?</legend>
+        <label><input type="radio" name="modo" value="a_pe" checked> A pé</label>
+        <label><input type="radio" name="modo" value="motinha"> Motinha</label>
+        <label><input type="radio" name="modo" value="carro"> Carro</label>
+      </fieldset>
+      <label>Partida
+        <div class="linha">
+          <input id="endereco" placeholder="Digite um endereço" autocomplete="street-address">
+          <button type="button" id="btn-gps" title="Usar minha localização">GPS</button>
+        </div>
+      </label>
+      <div id="sugestoes" class="sugestoes"></div>
+      <p id="partida" class="dica"></p>
+      <div class="grade">
+        <label>Raio (km)<input id="raio" type="number" step="0.5" min="0.5"></label>
+        <label>Termina
+          <select id="fim">
+            <option value="estacao">Na estação de metrô/CPTM</option>
+            <option value="inicio">No ponto de partida</option>
+            <option value="ultimo">No último prédio</option>
+          </select>
+        </label>
+        <label id="lbl-autonomia" hidden>Autonomia da bateria (km)<input id="autonomia" type="number" step="1" min="1"></label>
+        <label>Prédios
+          <select id="so-alto"><option value="">Alto + Bom</option><option value="1">Só Alto</option></select>
+        </label>
+      </div>
+      <p class="dica">Entram prédios "A visitar" com fase Entregue, Entregando agora ou Confirmar no local, da região escolhida no topo e dentro do raio.</p>
+      <button type="submit" class="primario">Montar rota</button>
+    </form>
+    <div id="resultado-rota"></div>
+  </div>
+</main>
+
+<aside id="ficha" class="ficha" hidden>
+  <button type="button" class="fechar" aria-label="Fechar">×</button>
+  <div id="ficha-conteudo"></div>
+</aside>
+
+<dialog id="dlg-senha">
+  <form method="dialog">
+    <p>Senha do radar</p>
+    <input id="senha" type="password" autocomplete="current-password">
+    <button class="primario">Entrar</button>
+  </form>
+</dialog>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

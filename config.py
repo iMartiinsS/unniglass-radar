@@ -1,10 +1,11 @@
 """Configuração do radar. Ajuste aqui janela de datas, perfil, regiões iniciais e construtoras."""
+import os
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
 DADOS = RAIZ / "dados"
 CACHE = DADOS / "cache"
-BANCO = DADOS / "radar.sqlite"
+BANCO = Path(os.environ["RADAR_BANCO"]) if os.environ.get("RADAR_BANCO") else DADOS / "radar.sqlite"
 EXPORT_CSV = DADOS / "predios.csv"
 EXPORT_XLSX = DADOS / "predios.xlsx"
 
@@ -98,3 +99,24 @@ CONSTRUTORAS = {
     "Diálogo":       {"dominio": "www.dialogo.com.br",          "fonte": "apto.vc", "aprovado": True},
     "Gamaro":        {"dominio": "gamaro.com.br",               "fonte": "apto.vc", "aprovado": True},
 }
+
+# ---------------------------------------------------------------- Fase 2: app e rotas
+# Raio, velocidade e ponto final são só o padrão; a tela deixa editar.
+#   fim: "estacao" (metrô/CPTM mais próxima do último prédio) | "inicio" (volta ao ponto de partida)
+#        | "ultimo" (termina no último prédio)
+MODOS = {
+    "a_pe":    {"nome": "A pé", "raio_km": 2, "travelmode": "walking", "vel_kmh": 4.5, "fim": "estacao",
+                "max_paradas": 15, "fator_desvio": 1.3},
+    "motinha": {"nome": "Motinha elétrica", "raio_km": 6, "travelmode": "bicycling", "vel_kmh": 20,
+                "fim": "inicio", "max_paradas": 20, "fator_desvio": 1.35, "autonomia_km": 30},
+    "carro":   {"nome": "Carro", "raio_km": 10, "travelmode": "driving", "vel_kmh": 20, "fim": "inicio",
+                "max_paradas": 25, "fator_desvio": 1.4},
+}
+MINUTOS_POR_PREDIO = 5          # tempo de panfletagem somado ao deslocamento na estimativa
+PARADAS_POR_LINK_MAPS = 9       # o Google Maps aceita poucas paradas por link
+PENALIDADE_BOM = 0.15           # na escolha do próximo prédio, Bom "parece" 15% mais longe que Alto
+FASES_ROTA = ("Entregue", "Entregando agora", "Confirmar no local")
+# Roteador: "linha" (linha reta × fator de desvio, sem chave), "ors" (OpenRouteService, ORS_API_KEY)
+# ou "google" (Google Routes API, GOOGLE_ROUTES_API_KEY). Escolha com a variável de ambiente ROTEADOR.
+ROTEADOR_PADRAO = "linha"
+ESTACOES_JSON = DADOS / "estacoes.json"

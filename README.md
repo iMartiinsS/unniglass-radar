@@ -89,6 +89,49 @@ Sem latitude/longitude nas planilhas: só endereço (as coordenadas ficam no ban
 
 Agendar 1x por dia no Windows: `powershell -ExecutionPolicy Bypass -File .\agendar_windows.ps1`.
 
+## Fase 2: app de campo (mapa e rota)
+
+```bash
+python rodar.py app                      # abre em http://localhost:8000 no computador
+python rodar.py app --host 0.0.0.0       # celulares na mesma rede Wi-Fi: http://IP-DO-PC:8000
+set RADAR_SENHA=uma-senha                # (Windows; opcional) o app pede a senha uma vez
+python rodar.py rota --endereco "Rua Domingos de Morais, 2000" --modo a_pe --regiao Todas
+```
+
+- **Topo:** região ("Todas", "Perto de mim" pelo GPS, ou qualquer região) e contadores (a visitar,
+  entregando agora, panfletados).
+- **Mapa:** cor = fase (verde Entregue, azul Entregando agora, laranja Confirmar no local, cinza Em obras);
+  círculo grande = Alto, pequeno = Bom; borda escura = já visitado. Filtros de fase, padrão e status.
+- **Ficha do prédio:** botões de status (A visitar, Panfletado, Falou com zelador, Contato do síndico,
+  Sem acesso), "Vi entregue" / "Vi em obras" (confirmação da equipe, vale mais que tudo) e observação.
+  Grava no banco na hora e recalcula fase, confiança e prioridade.
+- **Lista:** os mesmos prédios em ordem de prioridade.
+- **Rota:** partida pelo GPS ou endereço digitado (Nominatim); entram prédios "A visitar" com fase
+  Entregue, Entregando agora ou Confirmar no local, da região do topo e dentro do raio; filtro Só Alto.
+  Se houver prédios demais, ficam os de maior prioridade. Ordem: vizinho mais próximo (Bom "parece" 15%
+  mais longe, então Alto vem antes quando a distância é parecida) + melhoria 2-opt. Links do Google Maps
+  (`api=1`, com `travelmode`) em trechos de até 9 paradas, desenho no mapa, distância e tempo.
+
+| Modo | Raio | Google Maps | Termina | Velocidade |
+|---|---|---|---|---|
+| A pé | 2 km | walking | estação de metrô/CPTM mais próxima do último prédio | ~4,5 km/h |
+| Motinha | 6 km | bicycling (prioriza ciclovia) | ponto de partida; autonomia da bateria limita ida e volta | ~20 km/h |
+| Carro | 10 km | driving | ponto de partida (minimiza km) | ~20 km/h |
+
+Raio e ponto final são editáveis na tela (padrões em `config.MODOS`). Tempo total = deslocamento +
+5 min por prédio. Estações: camadas `estacao_metro` e `estacao_trem` do GeoSampa (212 estações em operação),
+guardadas em `dados/estacoes.json`.
+
+**Distâncias:** por padrão, linha reta × fator de desvio do modo (sem chave; o Google Maps do link
+mostra a exata). Para distância/tempo reais e desenho pelas ruas, defina `ROTEADOR=ors` com
+`ORS_API_KEY` (OpenRouteService, grátis com cadastro) ou `ROTEADOR=google` com `GOOGLE_ROUTES_API_KEY`.
+
+**GPS:** o navegador do celular só libera a localização em HTTPS (ou em localhost). Pelo IP da rede
+local, use o endereço digitado; para GPS, publique o app com HTTPS (próximo passo, junto com o Supabase).
+
+O app usa só a biblioteca padrão do Python; o Leaflet (mapa) vem junto em `web/vendor/leaflet`
+(licença BSD-2) e o fundo do mapa é do OpenStreetMap.
+
 ## Fontes
 
 | Fonte | O que dá |
