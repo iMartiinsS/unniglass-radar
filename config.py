@@ -5,7 +5,10 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent
 DADOS = RAIZ / "dados"
 CACHE = DADOS / "cache"
-BANCO = Path(os.environ["RADAR_BANCO"]) if os.environ.get("RADAR_BANCO") else DADOS / "radar.sqlite"
+# O banco fica em estado/ (versionado no repositório privado): a tarefa diária roda num contêiner novo
+# e precisa do histórico da coleta. dados/ guarda só cache e exportações (fora do Git).
+ESTADO = RAIZ / "estado"
+BANCO = Path(os.environ["RADAR_BANCO"]) if os.environ.get("RADAR_BANCO") else ESTADO / "radar.sqlite"
 EXPORT_CSV = DADOS / "predios.csv"
 EXPORT_XLSX = DADOS / "predios.xlsx"
 
@@ -119,4 +122,4 @@ FASES_ROTA = ("Entregue", "Entregando agora", "Confirmar no local")
 # Roteador: "linha" (linha reta × fator de desvio, sem chave), "ors" (OpenRouteService, ORS_API_KEY)
 # ou "google" (Google Routes API, GOOGLE_ROUTES_API_KEY). Escolha com a variável de ambiente ROTEADOR.
 ROTEADOR_PADRAO = "linha"
-ESTACOES_JSON = DADOS / "estacoes.json"
+ESTACOES_JSON = ESTADO / "estacoes.json"

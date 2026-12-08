@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 from datetime import datetime
 
 import config
 
 FASES = ("Entregue", "Entregando agora", "Em obras", "Confirmar no local")
-STATUS_CAMPO = ("A visitar", "Panfletado", "Falou com zelador", "Contato do síndico", "Sem acesso")
+STATUS_CAMPO = ("A visitar", "Panfletado", "Falou com zelador", "Contato do síndico", "Sem acesso",
+                "Já tem envidraçamento")
+SEM_POTENCIAL = "Já tem envidraçamento"  # prioridade 0 e fora da rota (continua no mapa, apagado)
 STATUS_VISITA = ("Panfletado", "Falou com zelador", "Contato do síndico")
 FASES_CAMPO = ("Entregue", "Em obras")   # o que a equipe pode confirmar na rua
 ORIGENS = ("equipe", "construtora", "Prefeitura", "portal")
@@ -135,7 +138,7 @@ def agora() -> str:
 def conectar(caminho=None) -> sqlite3.Connection:
     caminho = caminho or config.BANCO
     if str(caminho) != ":memory:":
-        config.DADOS.mkdir(parents=True, exist_ok=True)
+        Path(caminho).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(caminho)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")

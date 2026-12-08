@@ -171,6 +171,35 @@ def cmd_planilha(a) -> None:
     imprimir_resumo(con)
 
 
+def _docs(arq):
+    from radar import pagina
+    return pagina.ler_docs(arq) if arq else {}
+
+
+def cmd_pagina_campo(a) -> None:
+    from radar import pagina
+    con = db.conectar()
+    n = pagina.aplicar_campo(con, _docs(a.campo))
+    r = pagina.aplicar_regioes(con, _docs(a.regioes).get("regioes"))
+    con.commit()
+    print(f"campo: {n} prédio(s) atualizados pela equipe · regiões {'atualizadas' if r else 'sem mudança'}")
+
+
+def cmd_pagina_ops(a) -> None:
+    from pathlib import Path
+    from radar import pagina
+    con = db.conectar()
+    meta = _docs(a.meta).get("coleta")
+    ops = pagina.ops_coleta(con, _docs(a.predios), meta["version"] if meta else None)
+    reg = pagina.op_regioes(con, _docs(a.regioes).get("regioes")) if a.regioes else None
+    if reg:
+        ops.insert(0, reg)
+    arqs = pagina.gravar_ops(ops, Path(a.saida))
+    print(f"{len(ops)} operação(ões) em {len(arqs)} arquivo(s):")
+    for x in arqs:
+        print(f"  {x}")
+
+
 def cmd_juntar(a) -> None:
     con = db.conectar()
     db.juntar(con, a.manter, a.absorver)
@@ -271,6 +300,18 @@ def main(argv=None) -> None:
         c.add_argument("--so", help="fontes: prefeitura,myside,aptovc,construtora,google")
         c.set_defaults(fn=cmd_coletar)
     sub.add_parser("resumo").set_defaults(fn=cmd_resumo)
+    pg = sub.add_parser("pagina", help="sincroniza com o banco da página do celular")
+    pgs = pg.add_subparsers(dest="acao", required=True)
+    lc = pgs.add_parser("ler-campo", help="aplica no SQLite o que a equipe marcou (antes da coleta)")
+    lc.add_argument("--campo", help="arquivo do db_query da coleção campo")
+    lc.add_argument("--regioes", help="arquivo do db_query da coleção config")
+    lc.set_defaults(fn=cmd_pagina_campo)
+    po = pgs.add_parser("ops", help="gera as operações db_write com os campos de coleta (depois da coleta)")
+    po.add_argument("--predios", help="arquivo do db_query da coleção predios (versões atuais)")
+    po.add_argument("--meta", help="arquivo do db_query da coleção meta")
+    po.add_argument("--regioes", help="arquivo do db_query da coleção config")
+    po.add_argument("--saida", default=str(config.DADOS / "pagina_ops"))
+    po.set_defaults(fn=cmd_pagina_ops)
     j = sub.add_parser("juntar", help="junta dois registros do mesmo prédio (o 2º some no 1º)")
     j.add_argument("manter", type=int)
     j.add_argument("absorver", type=int)

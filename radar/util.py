@@ -119,10 +119,20 @@ def preco(s) -> float | None:
         return None
     if isinstance(s, (int, float)):
         return float(s)
-    m = re.search(r"[\d.]+(?:,\d+)?", str(s))
+    m = re.search(r"(\d[\d.]*(?:,\d+)?)\s*(mil|mi|milh[õo]es|milh[ãa]o)?\b", str(s), re.I)
     if not m:
         return None
-    return float(m.group(0).replace(".", "").replace(",", "."))
+    v = float(m.group(1).replace(".", "").replace(",", "."))
+    unidade = (m.group(2) or "").lower()
+    # "R$ 4 a 10,7 mi": a unidade vem só no fim
+    if not unidade:
+        fim = re.search(r"\b(mil|mi|milh[õo]es)\b", str(s), re.I)
+        unidade = fim.group(1).lower() if fim and v < 1000 else ""
+    if unidade == "mil":
+        v *= 1_000
+    elif unidade.startswith("mi"):
+        v *= 1_000_000
+    return v
 
 
 _MESES = {"janeiro": 1, "fevereiro": 2, "marco": 3, "abril": 4, "maio": 5, "junho": 6, "julho": 7,

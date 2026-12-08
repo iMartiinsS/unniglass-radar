@@ -319,3 +319,56 @@ def test_planilha_perfil_e_casas():
     assert _perfil("301 m² (3 e 4 suítes)", "", [301]).padrao == "Alto"
     assert _perfil("52 a 71 m²", "", [52, 71]).padrao == "Baixo"
     assert _perfil("80 a 108 m²", "", [80, 108]).padrao == "Bom"
+
+
+# ------------------------------------------------------------------ página do celular (db)
+def test_pagina_ops_so_o_que_mudou_e_campo_mais_novo():
+    import json
+    from datetime import datetime
+    from radar import pagina
+    con = db.conectar(":memory:")
+    _predio_rota(con, "A", -23.59, -46.63)
+    _predio_rota(con, "B", -23.60, -46.63)
+    con.execute("UPDATE predios SET na_janela=1")
+    ops = pagina.ops_coleta(con, {}, None, datetime(2026, 12, 8, 6, 40))
+    assert [o["path"] for o in ops] == ["predios/1", "predios/2", "meta/coleta"]
+    assert all("status_campo" not in o["data"] for o in ops)          # nunca envia campos de campo
+    existentes = {"1": {"data": ops[0]["data"], "version": 3},
+                  "9": {"data": {"nome": "saiu"}, "version": 1}}
+    ops2 = pagina.ops_coleta(con, existentes, 5, datetime(2026, 12, 9, 6, 40))
+    caminhos = {o["path"]: o for o in ops2}
+    assert "predios/1" not in caminhos                                  # igual: não reenvia
+    assert caminhos["predios/9"]["data"] == {"na_janela": False} and caminhos["predios/9"]["ifVersion"] == 1
+    assert caminhos["meta/coleta"]["ifVersion"] == 5
+    # arquivo no formato do db_query (um JSON por linha)
+    arq = Path(tempfile.mkdtemp()) / "campo.jsonl"
+    arq.write_text("\n".join([
+        '{"count": 2}',
+        json.dumps({"id": "1", "version": 2, "data": {"status": "Panfletado", "em": "2026-12-08T10:42:00-03:00", "por_nome": "Luigi"}}),
+        json.dumps({"id": "2", "version": 1, "data": {"status": "Já tem envidraçamento", "em": "2026-12-08T11:00:00-03:00"}}),
+    ]))
+    assert pagina.aplicar_campo(con, pagina.ler_docs(arq)) == 2
+    assert con.execute("SELECT status_campo FROM predios WHERE id=1").fetchone()[0] == "Panfletado"
+    assert con.execute("SELECT prioridade FROM predios WHERE id=2").fetchone()[0] == 0
+    assert pagina.aplicar_campo(con, pagina.ler_docs(arq)) == 0          # já aplicado: não repete
+
+
+def test_preco_com_mil_e_mi():
+    from radar.util import preco
+    assert preco("R$ 850 mil a 1,1 mi") == 850_000
+    assert preco("A partir de R$ 6,5 mi") == 6_500_000
+    assert preco("R$ 4 a 10,7 mi") == 4_000_000
+    assert preco("R$ 1.804.510,81") == 1804510.81
+
+
+def test_pagina_arquivo_com_um_documento_e_bairro_mantido_sem_geocodificar():
+    import json
+    from radar import pagina
+    arq = Path(tempfile.mkdtemp()) / "meta.txt"
+    arq.write_text(json.dumps({"notice": "x", "id": "coleta", "version": 4, "data": {"total": 1}}))
+    assert pagina.ler_docs(arq) == {"coleta": {"data": {"total": 1}, "version": 4}}
+    con = db.conectar(":memory:")
+    _predio_rota(con, "A", -23.59, -46.63)
+    con.execute("UPDATE predios SET bairro='Caxingui', distrito='Butantã'")   # bairro vindo do OSM
+    casamento.consolidar(con, HOJE, geocodificar=False)
+    assert con.execute("SELECT bairro FROM predios").fetchone()[0] == "Caxingui"

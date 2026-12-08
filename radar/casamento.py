@@ -6,6 +6,7 @@ import logging
 from datetime import date
 
 from radar import confianca, prioridade
+from radar import db
 from radar.db import agora
 from radar.util import chave_rua, distancia_m, nome_contido, normalizar, partes_bairro, ponto_no_poligono, separar_endereco, similaridade_nome
 
@@ -136,10 +137,16 @@ def consolidar(con, hoje: date | None = None, geocodificar: bool = True, ids: li
         v["padrao"], v["padrao_estimado"], v["padrao_obs"] = _padrao(fontes)
         # Bairro e distrito pelo endereço real (Nominatim); bairro do portal como reserva
         bairro_portal = _escolher(fontes, "bairro")
-        osm = nominatim._reverso(v["lat"], v["lng"]) if geocodificar else {}
-        v["bairro"] = (osm.get("suburb") or osm.get("neighbourhood") or osm.get("quarter")
-                       or bairro_portal)
-        v["distrito"] = osm.get("city_district")
+        if geocodificar:
+            osm = nominatim._reverso(v["lat"], v["lng"])
+            v["bairro"] = (osm.get("suburb") or osm.get("neighbourhood") or osm.get("quarter")
+                           or bairro_portal)
+            v["distrito"] = osm.get("city_district")
+        elif p["bairro"] and (p["lat"], p["lng"]) == (v["lat"], v["lng"]):
+            # Sem consultar o Nominatim: mantém o bairro já apurado para o mesmo ponto
+            v["bairro"], v["distrito"] = p["bairro"], p["distrito"]
+        else:
+            v["bairro"], v["distrito"] = bairro_portal, None
         v.update({k: val for k, val in manual.items() if k in v})
         v["regiao"] = manual.get("regiao") or regioes.regiao_de(mapa_regioes, v["bairro"], v["distrito"],
                                                                 bairro_portal)
@@ -147,6 +154,8 @@ def consolidar(con, hoje: date | None = None, geocodificar: bool = True, ids: li
         na_janela = r.na_janela or p["status_campo"] != "A visitar" or bool(p["fase_campo"])
         prio = prioridade.calcular(r.fase, r.confianca, v["padrao"], bool(v["padrao_estimado"]), v["unidades"],
                                    r.data_emissao, v["data_prevista"], r.data_habitese, hoje)
+        if p["status_campo"] == db.SEM_POTENCIAL:
+            prio = 0
         con.execute(
             "UPDATE predios SET nome=?, endereco=?, bairro=?, distrito=?, regiao=?, regiao_auto=0, construtora=?, "
             "sql_lote=?, unidades=?, data_prevista=?, data_habitese=?, data_emissao=?, lat=?, lng=?, area_min=?, "
