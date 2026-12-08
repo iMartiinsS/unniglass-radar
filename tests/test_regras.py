@@ -372,3 +372,11 @@ def test_pagina_arquivo_com_um_documento_e_bairro_mantido_sem_geocodificar():
     con.execute("UPDATE predios SET bairro='Caxingui', distrito='Butantã'")   # bairro vindo do OSM
     casamento.consolidar(con, HOJE, geocodificar=False)
     assert con.execute("SELECT bairro FROM predios").fetchone()[0] == "Caxingui"
+
+
+def test_ponto_arredondado_e_mesma_rua_longe():
+    assert not casamento._ponto_preciso({"lat": -23.579999923706, "lng": -46.659999847412})
+    assert casamento._ponto_preciso({"lat": -23.574495, "lng": -46.654471})
+    f = {"nome": "Palatium Ipiranga", "endereco": "Rua Cipriano Barata", "lat": -23.5752695, "lng": -46.6065522}
+    p = {"nome": "Palatium Ipiranga", "endereco": "Rua Cipriano Barata, 662", "lat": -23.5927778, "lng": -46.6047859}
+    assert casamento._pontuar(f, p, []) >= 4

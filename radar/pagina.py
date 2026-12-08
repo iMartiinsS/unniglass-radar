@@ -12,6 +12,7 @@ as_file), passa para `rodar.py pagina ...`, e envia as operações geradas com d
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 from datetime import datetime
@@ -78,7 +79,7 @@ def docs_coleta(con) -> dict[str, dict]:
                 d[k] = round(d[k], casas) if casas > 0 else int(round(d[k], casas))
         for k, v in d.items():
             if isinstance(v, str):
-                d[k] = " ".join(v.split())   # espaço inquebrável e espaços duplos viram um espaço
+                d[k] = " ".join(html.unescape(v).split())   # "&amp;" -> "&"; espaço inquebrável vira espaço
         d["regiao_auto"] = bool(d["regiao_auto"])
         d["padrao_estimado"] = bool(d["padrao_estimado"])
         d["na_janela"] = bool(d["na_janela"])

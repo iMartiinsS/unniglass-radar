@@ -40,6 +40,14 @@ def _pontuar(f: dict, p: dict, fontes_p: list[dict]) -> float:
         return 5 + nome
     if d <= 250 and nome >= 0.85:
         return 4 + nome
+    if d <= 3000:
+        # Mesmo nome na mesma rua: o ponto do portal e o endereço geocodificado da planilha às vezes
+        # ficam a 1-2 km um do outro ("Palatium Ipiranga", Rua Cipriano Barata).
+        rua_f_ = chave_rua(f.get("endereco"))
+        mesma_rua = bool(rua_f_) and any(
+            similaridade_nome(rua_f_, chave_rua(x.get("endereco"))) >= 0.85 for x in [p, *fontes_p])
+        if mesma_rua and (nome >= 0.85 or nome_contido(f.get("nome"), p.get("nome"))):
+            return 4 + nome
     if d == float("inf"):
         # Sem coordenada (planilha): mesma rua com nome parecido, ou nome igual no mesmo bairro.
         # A planilha escreve "Paraíso / Ibirapuera" ou "Av." onde o portal escreve "Paraíso" e "Avenida".
@@ -91,6 +99,15 @@ def casar_pendentes(con) -> int:
     return novos
 
 
+def _ponto_preciso(f: dict) -> bool:
+    """Descarta coordenada arredondada (ex.: -23.58, -46.66 no MySide), que tira o pino ~1 km do lugar."""
+    lat, lng = f.get("lat"), f.get("lng")
+    if not lat or not lng:
+        return False
+    redondo = lambda x: abs(x * 100 - round(x * 100)) < 1e-4  # noqa: E731 (vem como float32: -23.5799999)
+    return not (redondo(lat) and redondo(lng))
+
+
 def _escolher(fontes: list[dict], campo: str):
     for tipo in _PRIORIDADE:
         for f in fontes:
@@ -104,6 +121,9 @@ _ORDEM_PADRAO = {"Alto": 3, "Bom": 2, "Baixo": 1}
 
 def _padrao(fontes: list[dict]) -> tuple[str | None, bool, str]:
     """Metragem real (portal/planilha) vence a estimativa da Prefeitura."""
+    casas = next((f for f in fontes if "casas em condomínio" in (f.get("padrao_obs") or "")), None)
+    if casas:  # a equipe viu que são casas: fora do perfil, mesmo que o portal diga Alto
+        return "Baixo", False, casas["padrao_obs"]
     reais = [f for f in fontes if f.get("padrao") and not f.get("padrao_estimado")]
     est = [f for f in fontes if f.get("padrao") and f.get("padrao_estimado")]
     for grupo, estimado in ((reais, False), (est, True)):
@@ -128,7 +148,7 @@ def consolidar(con, hoje: date | None = None, geocodificar: bool = True, ids: li
                                                "unidades", "data_prevista")}
         # Coordenadas: portal/planilha (ponto do prédio) antes do centro do lote
         v["lat"], v["lng"] = next(((f["lat"], f["lng"]) for t in _PRIORIDADE for f in fontes
-                                   if f["tipo"] == t and f.get("lat")), (None, None))
+                                   if f["tipo"] == t and _ponto_preciso(f)), (None, None))
         areas = [a for f in fontes if not f.get("padrao_estimado")
                  for a in (f.get("area_min"), f.get("area_max")) if a]
         precos = [a for f in fontes for a in (f.get("preco_min"), f.get("preco_max")) if a]
